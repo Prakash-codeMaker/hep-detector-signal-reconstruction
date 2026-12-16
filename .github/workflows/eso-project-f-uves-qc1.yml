@@ -1,0 +1,31 @@
+name: ESO UVES QC1 date-matched resolution extraction
+
+on:
+  push:
+    branches:
+      - eso-project-f-uves-lsf
+
+permissions:
+  contents: read
+
+jobs:
+  qc1-date-match:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install astronomy stack
+        run: python -m pip install --no-cache-dir "numpy<2" astropy
+      - name: Retrieve QC1 records for SQUAD provenance dates
+        run: python scripts/eso_uves_qc1_date_match.py
+      - name: Upload date-matched QC1 diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: eso-uves-qc1-date-matched-diagnostics
+          path: |
+            qc1_data/
+            qc1_results/
+          retention-days: 14
