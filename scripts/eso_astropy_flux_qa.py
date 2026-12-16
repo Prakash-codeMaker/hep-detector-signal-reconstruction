@@ -17,14 +17,14 @@ LINES = {"CIV": [1548.1949, 1550.7700], "MgII": [2796.3552, 2803.5325]}
 with fits.open(P3, memmap=True) as hdus:
     tab = next(h for h in hdus if getattr(getattr(h, "data", None), "names", None)
                and {"WAVE", "FLUX", "ERR"}.issubset(set(h.data.names)))
-    column_names = column_names
+    column_names = list(tab.data.names)
     row = tab.data[0]
     wave = np.asarray(row["WAVE"]).squeeze().astype(float)
     p3_flux = np.asarray(row["FLUX"]).squeeze().astype(float)
     p3_err = np.asarray(row["ERR"]).squeeze().astype(float)
     p3_cont = np.asarray(row["CONTINUUM"]).squeeze().astype(float)
     p3_status = np.asarray(row["STATUS"]).squeeze()
-    p3_npclip = np.asarray(row["NPACLIP"] if "NPACLIP" in tab.data.names else row["NPACLiP"] if "NPACLiP" in tab.data.names else row["NPBCLIP"]).squeeze()
+    p3_npclip = np.asarray(row["NPACLIP"] if "NPACLIP" in column_names else row["NPACLiP"] if "NPACLiP" in column_names else row["NPBCLIP"]).squeeze()
     p3_header = dict(hdus[0].header)
     resolving_power = float(hdus[0].header.get("SPEC_RES", 54935.86278551532))
 
@@ -54,7 +54,7 @@ corr = float(np.corrcoef(p3_flux[finite_pair], anc_flux[finite_pair])[0, 1])
 metrics = {
     "phase3_file_bytes": P3.stat().st_size,
     "ancillary_file_bytes": ANC.stat().st_size,
-    "phase3_hdu_table_columns": list(tab.data.names),
+    "phase3_hdu_table_columns": column_names,
     "phase3_n_pixels": int(len(wave)),
     "ancillary_shape": list(anc.shape),
     "wavelength_max_abs_difference_A": float(np.nanmax(np.abs(wave - ancillary_wave))),
