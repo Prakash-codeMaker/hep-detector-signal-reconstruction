@@ -35,8 +35,8 @@ QC1_URL = "https://archive.eso.org/bin/qc1_cgi"
 USER_AGENT = "SQUAD-UVES-QC1-date-match/1.0 (research reproducibility)"
 
 FIELDS = [
-    "mjd_obs", "civil_date", "resol_med", "resol_rms", "fwhm_med",
-    "nlin_sol", "lambda_central", "ins_mode", "bin", "slit_width", "chip",
+    "mjd_obs", "civil_date", "arcfile", "pipefile", "resol_med", "resol_rms",
+    "fwhm_med", "nlin_sol", "lambda_central", "ins_mode", "bin", "slit_width", "chip",
 ]
 
 
@@ -106,6 +106,8 @@ def qc1_day_url(day: str) -> str:
         "table": "uves_wave",
         "field_civil_date": "civil_date",
         "field_mjd_obs": "mjd_obs",
+        "field_arcfile": "arcfile",
+        "field_pipefile": "pipefile",
         "field_resol_med": "resol_med",
         "field_resol_rms": "resol_rms",
         "field_fwhm_med": "fwhm_med",
