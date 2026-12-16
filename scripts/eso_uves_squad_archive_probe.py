@@ -180,6 +180,7 @@ def main():
     # already contains the original CPL products plus the raw-input manifests.
     # The final-spectrum bundle is omitted because it does not add the original
     # per-exposure reduction products needed for the LSF audit.
+    for key, archive_path in (("reduction", reduction_tar),):
         with tarfile.open(archive_path, "r:gz") as archive:
             members = archive.getmembers()
             rows = []
