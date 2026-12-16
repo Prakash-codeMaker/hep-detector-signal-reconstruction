@@ -71,8 +71,10 @@ def raw_frames(target: dict[str,Any], cols: dict[str,str]) -> list[dict[str,str]
     mjd = pick(cols,"mjd_obs","mjd")
     if not all([dp,cat,ins,obj]):
         raise RuntimeError(f"Required columns unavailable: dp={dp}, cat={cat}, instrument={ins}, object={obj}; columns={sorted(cols)}")
-    terms = [f"{cat}='SCIENCE'", f"LOWER({ins}) LIKE '%uves%'",
-             f"LOWER({obj}) LIKE '%{target['target'].lower()}%'"]
+    # ESO's TAP ADQL parser rejects LOWER(); UVES and SQUAD target IDs are
+    # stored in uppercase in the archive metadata.
+    terms = [f"{cat}='SCIENCE'", f"{ins}='UVES'",
+             f"{obj} LIKE '%{target['target']}%'"]
     if mjd and numeric(cols[mjd]):
         x = float(target["mjd_obs"])
         terms.append(f"{mjd} BETWEEN {x-45:.6f} AND {x+45:.6f}")
