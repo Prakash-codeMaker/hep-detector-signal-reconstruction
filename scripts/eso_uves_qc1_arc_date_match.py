@@ -21,7 +21,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 QC1_URL = "https://archive.eso.org/bin/qc1_cgi"
 USER_AGENT = "SQUAD-UVES-QC1-arc-date-match/1.0 (research reproducibility)"
 FIELDS = [
-    "mjd_obs", "civil_date", "arcfile", "pipefile", "resol_med", "resol_rms",
+    "mjd_obs", "civil_date", "pipefile", "arcfile", "resol_med", "resol_rms",
     "fwhm_med", "nlin_sol", "lambda_central", "ins_mode", "bin", "slit_width", "chip",
 ]
 OUTPUT_FIELDS = FIELDS + ["source_date", "query_url"]
