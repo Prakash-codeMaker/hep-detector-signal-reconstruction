@@ -180,6 +180,8 @@ def inspect_line_table(path: Path, raw_dp_id: str, row: dict):
                 "rows": int(len(hdu.data)) if getattr(hdu, "data", None) is not None and
                         hasattr(hdu.data, "__len__") else None,
                 "columns": [], "qc_header": header_qc_values(hdu),
+                "history_cards": [str(v) for v in hdu.header.get("HISTORY", [])],
+                "extraction_window": ((i - 1) // 3 + 1) if i >= 1 and (i - 1) % 3 == 0 else None,
             }
             data = hdu.data
             if getattr(data, "names", None):
@@ -197,10 +199,13 @@ def inspect_line_table(path: Path, raw_dp_id: str, row: dict):
                                 return key
                     return None
 
-                wave_key = pick([r"WAVE", r"WAVELENGTH", r"LAMBDA", r"WLEN", r"LINE_WAVE"])
+                wave_key = pick([r"WAVEC", r"WAVE", r"WAVELENGTH", r"LAMBDA", r"WLEN", r"LINE_WAVE"])
                 resol_key = pick([r"RESOL", r"RESOLUTION", r"RES_POWER", r"RPOWER", r"R"])
                 fwhm_a_key = pick([r"FWHM_A", r"FWHMANG", r"FWHM_ANG", r"FWHM_WAVE", r"FWHM[AÅ]"])
                 fwhm_pix_key = pick([r"FWHM", r"FWHM_PIX", r"WIDTH", r"LINE_FWHM"])
+                sigma_pix_key = pick([r"XWIDTH", r"LINE_SIGMA", r"SIGMA_PIX"])
+                local_dispersion_key = pick([r"PIXEL", r"DISP", r"DLAMBDA_DPIX"])
+                selected_key = pick([r"NLINSOL", r"SELECT"])
                 x_key = pick([r"X", r"XPOS", r"PIX", r"PIXEL", r"LINE_X"])
                 order_key = pick([r"ORDER", r"EORDER", r"ECHELLE_ORDER", r"ORD"])
 
@@ -210,6 +215,9 @@ def inspect_line_table(path: Path, raw_dp_id: str, row: dict):
                 fwhm_pix = arrays.get(fwhm_pix_key) if fwhm_pix_key else None
                 x = arrays.get(x_key) if x_key else None
                 order = arrays.get(order_key) if order_key else None
+                sigma_pix = arrays.get(sigma_pix_key) if sigma_pix_key else None
+                local_dispersion = arrays.get(local_dispersion_key) if local_dispersion_key else None
+                selected = arrays.get(selected_key) if selected_key else None
 
                 def record_points(w, r, source):
                     if w is None or r is None:
@@ -233,6 +241,45 @@ def inspect_line_table(path: Path, raw_dp_id: str, row: dict):
                     with np.errstate(divide="ignore", invalid="ignore"):
                         rr = wave[:n] / fwhm_a[:n]
                     record_points(wave[:n], rr, "wavelength divided by tabulated FWHM_A")
+
+                # Current UVES LINE_TABLE schema documents XWidth as a Gaussian
+                # sigma in detector pixels, WaveC as wavelength [A], and Pixel
+                # as local dispersion [A/pixel]. Thus FWHM_A = 2.354820045 *
+                # XWidth * abs(Pixel), and resolving power R = WaveC/FWHM_A.
+                if wave is not None and sigma_pix is not None and local_dispersion is not None:
+                    n = min(len(wave), len(sigma_pix), len(local_dispersion))
+                    good = (np.isfinite(wave[:n]) & np.isfinite(sigma_pix[:n]) &
+                            np.isfinite(local_dispersion[:n]) & (wave[:n] > 0) &
+                            (sigma_pix[:n] > 0) & (np.abs(local_dispersion[:n]) > 0))
+                    if selected is not None:
+                        n = min(n, len(selected))
+                        good = good[:n] & (selected[:n] == 1)
+                    if order is not None:
+                        n = min(n, len(order))
+                        good = good[:n]
+                    fwhm_pix = 2.354820045 * sigma_pix[:n]
+                    fwhm_ang = fwhm_pix * np.abs(local_dispersion[:n])
+                    with np.errstate(divide="ignore", invalid="ignore"):
+                        rr = wave[:n] / fwhm_ang
+                    good &= np.isfinite(rr) & (rr > 0)
+                    window_number = ((i - 1) // 3 + 1) if i >= 1 and (i - 1) % 3 == 0 else None
+                    for k in np.flatnonzero(good):
+                        item["derived_resolution_points"].append({
+                            "raw_dp_id": raw_dp_id,
+                            "calibration_dp_id": row.get("ID", ""),
+                            "extension": hdu_info["extname"],
+                            "extension_index": i,
+                            "extraction_window": window_number,
+                            "echelle_order": int(order[k]) if order is not None and k < len(order) else None,
+                            "wavelength_A": float(wave[k]),
+                            "sigma_pixels": float(sigma_pix[k]),
+                            "fwhm_pixels": float(fwhm_pix[k]),
+                            "local_dispersion_A_per_pixel": float(local_dispersion[k]),
+                            "fwhm_A": float(fwhm_ang[k]),
+                            "resolving_power": float(rr[k]),
+                            "selection_column": selected_key,
+                            "method": "Gaussian FWHM=2.354820045*XWidth*Pixel; R=WaveC/FWHM_A",
+                        })
 
                 # If FWHM is in detector pixels, derive d(lambda)/d(pixel) within echelle order.
                 # This only gives valid R if the table supplies measured pixel centroids plus wavelengths.
@@ -261,6 +308,9 @@ def inspect_line_table(path: Path, raw_dp_id: str, row: dict):
                     "resolving_power": resol_key,
                     "fwhm_angstrom": fwhm_a_key,
                     "fwhm_pixels": fwhm_pix_key,
+                    "gaussian_sigma_pixels": sigma_pix_key,
+                    "local_dispersion_A_per_pixel": local_dispersion_key,
+                    "line_selection": selected_key,
                     "pixel_centroid": x_key,
                     "echelle_order": order_key,
                 }
@@ -379,8 +429,10 @@ def main():
         for row in report["calibration_associations"]:
             writer.writerow({k: row.get(k, "") for k in fields})
     with (OUT / "wavelength_resolved_R_points.csv").open("w", newline="") as f:
-        fields = ["raw_dp_id", "calibration_dp_id", "extension", "wavelength_A",
-                  "resolving_power", "method"]
+        fields = ["raw_dp_id", "calibration_dp_id", "extension", "extension_index",
+                  "extraction_window", "echelle_order", "wavelength_A", "sigma_pixels",
+                  "fwhm_pixels", "local_dispersion_A_per_pixel", "fwhm_A",
+                  "resolving_power", "selection_column", "method"]
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
         writer.writerows(resolution_points)
