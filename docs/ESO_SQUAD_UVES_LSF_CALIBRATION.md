@@ -46,7 +46,7 @@ One inspected example was science exposure \`UVES.2000-10-20T23:58:24.243\`. Its
 
 The result is a provenance and calibration-association inventory, not an LSF measurement. The successful workflow means those archive queries and exports ran; it does not mean a new instrumental response curve was measured.
 
-## QC1 alternative
+## QC1 alternative: date-matched historical arc diagnostics
 
 ESO's UVES QC1 database has a dedicated \`uves_wave\` table for arc-lamp wavelength-calibration records. Its documented diagnostics include:
 - \`resol_med\`: median resolving power of selected lines;
@@ -54,9 +54,11 @@ ESO's UVES QC1 database has a dedicated \`uves_wave\` table for arc-lamp wavelen
 - \`fwhm_med\` and \`fwhm_rms\`: median and scatter of line FWHM in detector X;
 - \`nlin_sol\`: number of lines used in the wavelength solution.
 
-The UVES QC page also describes plots of measured resolving power per selected line versus detector X and Y coordinates. These records are a promising independent, historical, setting-specific cross-check.
+A reproducible extraction was added at \`scripts/eso_uves_qc1_date_match.py\`. It reads the actual Phase-3 provenance dates for all three spectra and queries ESO's public ASCII QC1 endpoint once per date. The successful extraction returned 438 QC1 rows over 28 distinct provenance dates; 26 dates had rows and there were no fetch or parse errors. The results are summarized by target and exact setup in \`docs/ESO_SQUAD_UVES_QC1_DATE_MATCHED_RESULTS.md\`.
 
-The historical QC1 browser page was located, but the actual query controls/data response could not be retrieved in this run: the exposed page rendered its form only as JavaScript-dependent placeholders. No QC1 rows for the 76 exposure dates were downloaded or matched. Aggregate QC1 metrics, even when available, would not by themselves reconstruct the full wavelength-dependent response. The database is a separate quality-control source, not a substitute for the original \`LINE_TABLE\`.
+The date-matched QC1 values show strong configuration/time dependence. For the standard health-check reference settings, the matched sample medians are R=80,334 for blue 4370 Å/chip B, R=111,761 for red 5800 Å/chip L, and R=101,026 for red 5800 Å/chip U. The standard settings also show broad historical ranges. These are statistics over the date-matched QC1 records only; they must not be interpreted as the actual effective resolving power of the SQUAD coadds.
+
+The QC1 match is by calendar date, not exact raw calibration DP.ID. It is therefore an independent historical/configuration cross-check, not evidence that a given QC1 row was the calibration exposure used for a science frame. QC1 aggregate statistics cannot reconstruct the full wavelength-dependent response, non-Gaussian kernel, or the final science LSF after slit illumination, extraction, resampling and coaddition. The QC1 table is not a substitute for the missing science-associated \`LINE_TABLE\`.
 
 ## Scientific limits
 
@@ -75,7 +77,9 @@ Workflow: \`.github/workflows/eso-project-f-uves-lsf.yml\`
 
 Branch: \`eso-project-f-uves-lsf\`
 
-Latest successful corrected-inventory workflow: https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/49797391244
+Latest successful provenance/QC1 extraction: https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/49800341038
+
+Date-matched QC1 results: `docs/ESO_SQUAD_UVES_QC1_DATE_MATCHED_RESULTS.md`
 
 Useful ESO documentation:
 - UVES wavelength-solution QC1 diagnostics: https://www.eso.org/observing/dfo/quality/UVES/qc/wave_qc1.html
