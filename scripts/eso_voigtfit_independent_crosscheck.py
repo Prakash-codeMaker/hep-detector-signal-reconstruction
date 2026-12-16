@@ -107,11 +107,18 @@ def main():
                 logN=float(comp["logN"] - 0.15),
                 var_z=True, var_b=True, var_N=True,
             )
-        prepared = dataset.prepare_dataset(
-            norm=False, mask=False, verbose=False, check_lines=False
+        dataset.prepare_dataset(
+            norm=False, mask=False, verbose=True, check_lines=False
         )
-        if not prepared:
-            raise RuntimeError(f"VoigtFit could not prepare the data for {target}")
+        # VoigtFit 3.24 prepares the data by setting ready2fit; the method
+        # does not return a truthy success flag on success.
+        if not dataset.ready2fit:
+            raise RuntimeError(
+                f"VoigtFit preparation failed for {target}; "
+                f"n_regions={len(dataset.regions)}, "
+                f"n_lines={len(dataset.lines)}, "
+                f"n_data_chunks={len(dataset.data)}"
+            )
         popt, chi2 = dataset.fit(verbose=False)
         params = popt.params
         CURRENT_Z[0] = z
