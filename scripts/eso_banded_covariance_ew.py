@@ -135,9 +135,11 @@ def tri_weights(x):
  if x.size>2:w[1:-1]=(dx[:-1]+dx[1:])/2
  return w
 
-def ew_errors(wave,flux,error,valid,z,rest,rhos,half=300):
- centre=rest*(1+z); dv=half/C
+def ew_errors(wave,flux,error,valid,z,rest,other_rest,line_index,rhos,half=300):
+ centre=rest*(1+z); other=other_rest*(1+z); midpoint=(centre+other)/2; dv=half/C
  lo=centre*(1-dv); hi=centre*(1+dv)
+ if line_index==0: hi=min(hi,midpoint)
+ else: lo=max(lo,midpoint)
  m=valid&(wave>=lo)&(wave<=hi)
  if m.sum()<3: return {"pixels":int(m.sum()),"status":"insufficient"}
  x=wave[m]; f=flux[m]; e=error[m]; a=tri_weights(x)
@@ -169,8 +171,8 @@ def main():
   for z in sample["systems"]:
    for ion,restlines in IONS.items():
     pair=[]
-    for rest in restlines:
-     row=ew_errors(wave,flux,err,valid,z,rest,acf)
+    for j,rest in enumerate(restlines):
+     row=ew_errors(wave,flux,err,valid,z,rest,restlines[1-j],j,acf)
      row.update({"target":sample["target"],"z_abs":z,"ion":ion,
                  "rest_wavelength_A":rest})
      pair.append(row); line_rows.append(row)
