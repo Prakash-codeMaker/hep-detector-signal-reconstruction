@@ -1,0 +1,84 @@
+name: ESO Project F UVES SQUAD validation
+
+on:
+  push:
+    branches:
+      - eso-project-f-uves-validation
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eso-project-f-uves-validation
+  cancel-in-progress: true
+
+jobs:
+  discover:
+    name: Locate public UVES Phase 3 spectrum
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Query ESO TAP for SQUAD target J003023-181956
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import csv, io, json, os, urllib.parse, urllib.request
+
+          query = """
+          SELECT TOP 50 target_name, dataproduct_type, collection, instrument_name,
+                 s_ra, s_dec, s_resolution, em_min, em_max, t_exptime,
+                 access_url, obs_publisher_did
+          FROM ivoa.ObsCore
+          WHERE instrument_name = 'UVES'
+            AND CONTAINS(
+              POINT('ICRS', s_ra, s_dec),
+              CIRCLE('ICRS', 7.5984167, -18.3322222, 0.005)
+            ) = 1
+          """
+          fields = {
+              "REQUEST": "doQuery",
+              "LANG": "ADQL",
+              "FORMAT": "csv",
+              "MAXREC": "50",
+              "QUERY": " ".join(query.split()),
+          }
+          body = urllib.parse.urlencode(fields).encode()
+          req = urllib.request.Request(
+              "https://archive.eso.org/tap_obs/sync",
+              data=body,
+              headers={"Content-Type": "application/x-www-form-urlencoded",
+                       "User-Agent": "ESO-Project-F-reproducible-research/1.0"},
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=90) as response:
+              payload = response.read().decode("utf-8", "replace")
+              print("HTTP_STATUS=" + str(response.status))
+          print("ESO_TAP_RESPONSE_BEGIN")
+          print(payload[:30000])
+          print("ESO_TAP_RESPONSE_END")
+          if payload.lstrip().startswith("<"):
+              raise SystemExit("ESO TAP returned XML/error instead of CSV")
+          rows = list(csv.DictReader(io.StringIO(payload)))
+          print("RESULT_COUNT=" + str(len(rows)))
+          if not rows:
+              print("No exact coordinate matches; search can be broadened to target names.")
+              raise SystemExit(2)
+          with open("squad_candidates.json", "w") as f:
+              json.dump(rows, f, indent=2)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("# ESO UVES Phase 3 lookup\n\n")
+              f.write(f"Found {len(rows)} public UVES product candidates near J003023-181956.\n\n")
+              for row in rows:
+                  f.write(f"- **{row.get('target_name')}** | {row.get('collection')} | "
+                          f"R={row.get('s_resolution')} | {row.get('em_min')}–{row.get('em_max')} m | "
+                          f"[product]({row.get('access_url')})\n")
+          PY
+      - name: Save lookup results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eso-project-f-uves-lookup
+          path: squad_candidates.json
+          if-no-files-found: warn
+          retention-days: 7
