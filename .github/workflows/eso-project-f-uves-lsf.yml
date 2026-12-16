@@ -98,13 +98,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p uves_poc/logs "$HOME/eso-uves"
+          mkdir -p uves_poc/logs "$HOME/eso-uves" /tmp/uves-kit
+          touch uves_poc/logs/.keep
           curl --fail --location --retry 4 --retry-delay 5 \
             https://ftp.eso.org/pub/dfs/pipelines/uves/uves-kit-6.6.1-3.tar.gz \
             -o /tmp/uves-kit-6.6.1-3.tar.gz
-          tar -xzf /tmp/uves-kit-6.6.1-3.tar.gz -C /tmp
-          KIT_DIR="$(find /tmp -maxdepth 3 -type f -name install_pipeline -printf '%h\n' | head -n 1)"
-          test -n "$KIT_DIR"
+          INSTALL_SCRIPT_REL="$(tar -tzf /tmp/uves-kit-6.6.1-3.tar.gz | awk '/(^|\/)install_pipeline$/ {print; exit}')"
+          test -n "$INSTALL_SCRIPT_REL"
+          tar -xzf /tmp/uves-kit-6.6.1-3.tar.gz -C /tmp/uves-kit
+          KIT_DIR="/tmp/uves-kit/$(dirname "$INSTALL_SCRIPT_REL")"
+          test -x "$KIT_DIR/install_pipeline"
           printf '%s\n' "$HOME/eso-uves/pipeline" "$HOME/eso-uves/calibrations" \
             | (cd "$KIT_DIR" && ./install_pipeline) \
             2>&1 | tee "$GITHUB_WORKSPACE/uves_poc/logs/install_pipeline.log"
