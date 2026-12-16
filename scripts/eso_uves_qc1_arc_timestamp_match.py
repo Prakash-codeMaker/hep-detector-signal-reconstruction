@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Compare associated UVES arc DP_ID timestamps with same-date QC1 rows."""
+"""Compare associated UVES arc DP_ID timestamps with same-date QC1 rows.
+
+Queries all calendar dates represented by the associated arc exposures.
+"""
 import csv
 import datetime as dt
 import json
