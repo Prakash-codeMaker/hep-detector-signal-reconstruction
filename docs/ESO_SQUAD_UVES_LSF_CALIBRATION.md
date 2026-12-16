@@ -58,7 +58,11 @@ A reproducible extraction was added at \`scripts/eso_uves_qc1_date_match.py\`. I
 
 The date-matched QC1 values show strong configuration/time dependence. For the standard health-check reference settings, the matched sample medians are R=80,334 for blue 4370 Å/chip B, R=111,761 for red 5800 Å/chip L, and R=101,026 for red 5800 Å/chip U. The standard settings also show broad historical ranges. These are statistics over the date-matched QC1 records only; they must not be interpreted as the actual effective resolving power of the SQUAD coadds.
 
-The QC1 match is by calendar date, not exact raw calibration DP.ID. It is therefore an independent historical/configuration cross-check, not evidence that a given QC1 row was the calibration exposure used for a science frame. QC1 aggregate statistics cannot reconstruct the full wavelength-dependent response, non-Gaussian kernel, or the final science LSF after slit illumination, extraction, resampling and coaddition. The QC1 table is not a substitute for the missing science-associated \`LINE_TABLE\`.
+A follow-up expanded the QC1 retrieval to the dates of all 209 provenance-associated raw arc DP.IDs and matched their embedded UTC timestamps to the QC1 MJD timestamps, while requiring detector-chip compatibility (blue to B; red to L or U). The QC1 civil_date field is an observing-night label and commonly differs by one day from the UTC date derived from MJD, so the matching uses MJD-derived UTC dates rather than civil_date labels. The completed run retrieved 1,225 additional QC1 rows from 74 adjacent/arc-related civil dates (71 with rows; zero fetch or parse errors), and the matcher used 1,662 unique QC1 rows after deduplication.
+
+Of the 209 unique arc IDs, 82 (39.2%) have a high-precision timestamp/chip coincidence (absolute DP.ID–MJD difference <=0.02 s and MJD quantization <=0.1 s); 13 are within 60 seconds but fail that precision guard; 70 are within five minutes; and 44 are same-date/chip context only with a larger time offset. These are strong or weaker temporal matching classes, not direct DP.ID equality: the selected QC1 export does not expose the raw archive DP.ID. Per-arc setups and timestamp differences are documented in [ESO_SQUAD_UVES_QC1_ARC_TIMESTAMP_MATCH_RESULTS.md](ESO_SQUAD_UVES_QC1_ARC_TIMESTAMP_MATCH_RESULTS.md).
+
+Even the high-precision coincidences do not prove which processed calibration product was applied in the science reduction. QC1 aggregate statistics cannot reconstruct the full wavelength-dependent response, non-Gaussian kernel, or the final science LSF after slit illumination, extraction, resampling and coaddition. The QC1 table remains an independent calibration cross-check, not a substitute for the missing science-associated LINE_TABLE.
 
 ## Scientific limits
 
@@ -77,9 +81,9 @@ Workflow: \`.github/workflows/eso-project-f-uves-lsf.yml\`
 
 Branch: \`eso-project-f-uves-lsf\`
 
-Latest successful provenance/QC1 extraction: https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/49800341038
+Latest successful provenance/QC1 extraction and arc timestamp match: https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/49803862245
 
-Date-matched QC1 results: `docs/ESO_SQUAD_UVES_QC1_DATE_MATCHED_RESULTS.md`
+Date-matched QC1 results: `docs/ESO_SQUAD_UVES_QC1_DATE_MATCHED_RESULTS.md`\n\nRaw-arc timestamp matching results: `docs/ESO_SQUAD_UVES_QC1_ARC_TIMESTAMP_MATCH_RESULTS.md`
 
 Useful ESO documentation:
 - UVES wavelength-solution QC1 diagnostics: https://www.eso.org/observing/dfo/quality/UVES/qc/wave_qc1.html
