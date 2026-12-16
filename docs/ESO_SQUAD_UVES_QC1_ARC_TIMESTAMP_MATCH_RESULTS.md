@@ -4,18 +4,18 @@
 
 The three selected SQUAD Phase-3 products contain 76 raw science exposures. Their ESO CalSelector association records contain 303 arc-lamp association entries, corresponding to 209 unique raw arc DP.IDs after deduplication. The earlier QC1 extraction matched only the 28 science-exposure provenance dates. This follow-up expands the retrieval to the observing dates of the associated raw arcs and compares each archive DP.ID timestamp with QC1 uves_wave timestamps.
 
-This is a stronger association check than matching by calendar date alone. It is **not** a direct DP.ID database join: the selected QC1 fields do not expose the archive raw-arc DP.ID. The result is timestamp-and-detector compatibility evidence, not proof of which processed calibration product was ultimately applied by the science reduction.
+The QC1 export does not expose a separate DP.ID column, but many rows populate `arcfile`. The matcher normalizes that filename (removing a trailing `.fits` or `.fits.fz`) and joins it directly to the archive DP.ID, while checking the expected detector chip. For rows without a compatible populated `arcfile` match, it falls back to MJD-derived UTC date, expected chip and nearest timestamp. These two evidence types are reported separately. Neither alone proves which processed calibration product was ultimately applied by the science reduction.
 
 ## Retrieval and matching procedure
 
 1. Read the 209 unique raw arc DP.IDs from the actual calibration DP.ID basenames recorded in the DataLink access_url values.
 2. Parse the UTC timestamp embedded in each UVES.YYYY-MM-DDThh:mm:ss.sss DP.ID.
 3. Query the ESO public uves_wave QC1 ASCII endpoint for the arc UTC date and the preceding civil date. The civil_date field is an observing-night label; in the retrieved history it commonly differs by one day from the UTC date represented by mjd_obs.
-4. Convert QC1 mjd_obs to UTC and match on the MJD-derived UTC date plus expected detector chip: blue-arm raw arcs to chip B; red-arm raw arcs to chip L or U.
-5. Select the nearest timestamp among chip-compatible QC1 rows on that UTC date. Retain its mode, central wavelength, binning, slit width, chip, resolving power, FWHM and source civil-date label in the per-arc CSV.
-6. Apply a precision guard before classifying a high-precision coincidence. A QC1 MJD value is considered sufficiently resolved only when its printed decimal precision corresponds to no worse than 0.1 seconds of quantization.
+4. First normalize populated QC1 `arcfile` basenames and join them directly to raw archive DP.IDs. Require chip B for blue arcs, or chip L/U for red arcs. This identifies direct QC1 file-identity matches.
+5. For the remaining raw arcs, convert QC1 `mjd_obs` to UTC and match on the MJD-derived UTC date plus expected detector chip. Select the nearest chip-compatible QC1 timestamp on that UTC date, retaining mode, central wavelength, binning, slit width, chip, resolving power, FWHM and source civil-date label.
+6. Apply a precision guard to timestamp fallbacks. A QC1 MJD value is considered sufficiently resolved only when its printed decimal precision corresponds to no worse than 0.1 seconds of quantization.
 
-The match classes are mutually exclusive and assigned per unique raw arc DP.ID. The matcher separates timestamp proximity from the reporting precision of the MJD value:
+The timestamp match classes below apply to the 127 raw arcs remaining after the direct `arcfile` join. They are mutually exclusive and assigned per unique fallback arc DP.ID. The matcher separates timestamp proximity from the reporting precision of the MJD value:
 
 | Class | Rule | Interpretation |
 |---|---|---|
@@ -26,7 +26,7 @@ The match classes are mutually exclusive and assigned per unique raw arc DP.ID. 
 | `same_date_chip_compatible_only` | Same MJD-derived UTC date and expected chip, but reported difference >300 s | Date/setup context only |
 | `same_date_but_no_expected_chip` / `no_qc1_row_on_arc_utc_date` | No expected-chip row / no date row | No compatible QC1 row |
 
-The MJD quantization is inferred from the decimal places in the returned value, not from a formal QC1 uncertainty. A value printed to three decimal places has an 86.4-second step; a rounded central-value gap below 60 seconds therefore does **not** establish a sub-minute match.
+No fallback row in this run met the `timestamp_chip_coincident` rule; the 82 sub-millisecond-scale cases were resolved by the prior direct `arcfile` join. The MJD quantization is inferred from the decimal places in the returned value, not from a formal QC1 uncertainty. A value printed to three decimal places has an 86.4-second step; a rounded central-value gap below 60 seconds therefore does **not** establish a sub-minute match.
 
 ## Retrieval coverage
 
@@ -44,16 +44,16 @@ The 1,662 matcher rows combine the earlier science-provenance-date retrieval wit
 
 ## Aggregate matching result
 
-| Precision-aware match class | Arc IDs | Share of 209 |
+| Evidence class | Arc IDs | Share of 209 |
 |---|---:|---:|
-| High-precision timestamp/chip coincidence | 82 | 39.2% |
-| Additional time-resolved proximity ≤5 min | 57 | 27.3% |
+| Exact normalized QC1 `arcfile` join + expected chip | 82 | 39.2% |
+| Timestamp-resolved fallback candidate ≤5 min | 57 | 27.3% |
 | Coarse-MJD nominal difference ≤60 s | 13 | 6.2% |
 | Coarse-MJD nominal difference ≤5 min | 13 | 6.2% |
 | Same UTC date and expected chip only (>5 min) | 44 | 21.1% |
 | **Total** | **209** | **100%** |
 
-The 82 high-precision coincidences have a median absolute time difference of **0.00204 seconds** (range 0–0.0046 s). This is strong timestamp/chip evidence, not literal DP.ID equality.
+The 82 direct joins comprise 41 blue-arm arcs on chip B and 41 red-arm arcs with separate L and U QC1 rows (123 chip rows total). Their absolute QC1 MJD offsets have a median of **0.00208 seconds** (range 0–0.0046 s). The QC1 `arcfile` basename matches the raw archive DP.ID after suffix normalization; these are direct file-identity matches, not nearest-time guesses.
 
 A further 57 rows have a reported difference between 0.02 and 300 seconds with MJD quantization ≤0.1 seconds (median difference **199.63 s**, range 64.57–237.61 s). These are time-resolved proximity candidates, not exact calibration-ID joins.
 
@@ -69,7 +69,7 @@ The 13 nominally-under-60-second rows all have an 86.4-second MJD quantization s
 | ARC_LAMP_FORM_RED | 51 | 0 | 28 | 0 | 7 | 16 |
 | **Total** | **209** | **82** | **57** | **13** | **13** | **44** |
 
-The ordinary `ARC_LAMP_BLUE/RED` categories contain all 82 high-precision coincidences. The `ARC_LAMP_FORM_*` categories contribute 57 time-resolved proximity candidates and 13 coarse-MJD nominal matches; the MJD decimal precision for the latter does not support precise sub-five-minute claims. This remains an observational timestamp/chip result, not a statement that a formal arc lacks a QC1 record or that the nearest row is certainly the exact processed calibration used downstream.
+The ordinary `ARC_LAMP_BLUE/RED` categories contain all 82 exact normalized `arcfile` joins. The `ARC_LAMP_FORM_*` categories contribute 57 time-resolved proximity candidates and 13 coarse-MJD nominal matches; the MJD decimal precision for the latter does not support precise sub-five-minute claims. This remains an observational timestamp/chip result, not a statement that a formal arc lacks a QC1 record or that the nearest row is certainly the exact processed calibration used downstream.
 
 ## Instrument-setup caveat
 
@@ -79,7 +79,7 @@ A red-arm raw arc is chip-compatible with QC1 chip L or U. The export contains t
 
 ## Scientific interpretation and limits
 
-The 82 high-precision matches strongly support that the corresponding QC1 rows refer to the raw arc observations named by the DP.ID timestamps. They materially improve traceability over date-only matching. The 57 additional precision-resolved proximity matches are weaker temporal candidates; the 26 coarse-MJD nominal cases must not be described as accurately resolved sub-minute/five-minute matches; the remaining 44 are date/setup context only.
+The 82 exact normalized `arcfile` joins identify QC1 rows for those raw arc DP.IDs and pass the expected-chip check. They materially improve traceability over date-only matching, but do not show that the science reduction consumed those same QC1 products. The 57 additional precision-resolved proximity matches are weaker temporal candidates; the 26 coarse-MJD nominal cases must not be described as accurately resolved sub-minute/five-minute matches; the remaining 44 are date/setup context only.
 
 These results **do not** produce an empirical effective LSF for the SQUAD science coadds. The earlier CalSelector retrieval returned Raw2Raw associations and no dynamic LINE_TABLE products, so there are still zero wavelength-resolved per-line R points from those science-associated products. QC1 resol_med and fwhm_med are arc-lamp diagnostics; slit illumination, seeing, extraction, wavelength resampling and coaddition can change the effective science-spectrum response. The QC1 summary fields also do not provide the full non-Gaussian line profile.
 
