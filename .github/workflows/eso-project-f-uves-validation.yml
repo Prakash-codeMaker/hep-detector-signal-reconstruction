@@ -100,6 +100,7 @@ jobs:
           z_qso = 2.550
           z_dla = 2.402
           with fits.open(source, memmap=True) as hdus:
+              spec_res = float(hdus[0].header.get("SPEC_RES", 54935.86278551532))
               table_hdu = next(
                   h for h in hdus
                   if getattr(getattr(h,"data",None),"names",None)
@@ -190,7 +191,7 @@ jobs:
                           weights[-1]=dx[-1]/2
                           if x.size>2:
                               weights[1:-1]=(dx[:-1]+dx[1:])/2
-                          ew_obs=float(np.trapezoid(1-f,x))
+                          ew_obs=float(np.trapz(1-f,x))
                           sig_obs=float(np.sqrt(np.sum((weights*e)**2)))
                           rec.update({
                               "EW_rest_A":ew_obs/(1+z_dla),
@@ -216,6 +217,7 @@ jobs:
               "status_value_counts":status_counts,
               "median_continuum_normalized_flux":median_flux,
               "median_1sigma_error":median_error,
+              "nominal_spectral_resolution_R":spec_res,
               "median_pixel_spacing_A":float(np.nanmedian(np.diff(wave))),
               "direct_EW_measurements":ew_report,
           }
@@ -243,6 +245,12 @@ jobs:
           cvlin=np.nanstd(dlin)/abs(np.nanmean(dlin))
           logwave=bool(cvlog<cvlin)
           print(f"GRID_CV_LOG={cvlog} GRID_CV_LINEAR={cvlin} LOGWAVE={logwave}")
+          import json
+          with open("uves_preparation.json") as stream:
+              prep=json.load(stream)
+          spec_R=float(prep["nominal_spectral_resolution_R"])
+          wave_start=float(prep["wavelength_range_A"][0])
+          wave_end=float(prep["wavelength_range_A"][1])
           with open("uves_constants.py","w") as f:
               f.write("search_parameters = "+repr({
                   "ker_fwhm_pixels":[3,4,5,6,7,8],
@@ -262,13 +270,12 @@ jobs:
                   "end_rest_wave":None,
                   "nboot":None,
                   "continuum_error_frac":0.05,
-                  # Nominal wavelength-dependent UVES resolving-power anchors.
-                  # The combined SQUAD spectrum combines multiple exposures/settings;
-                  # these are approximate modelling inputs, not measured per-pixel LSF.
-                  "res_wave_start":4000.0,
-                  "res_val_start":55800.0,
-                  "res_wave_end":10400.0,
-                  "res_val_end":50600.0,
+                  # Resolving power measured in the ESO combined SQUAD FITS primary header.
+                  # This is a product-level nominal value, not a per-pixel LSF map.
+                  "res_wave_start":wave_start,
+                  "res_val_start":spec_R,
+                  "res_wave_end":wave_end,
+                  "res_val_end":spec_R,
                   "res_is_R":True,
                   "statistics":"median",
                   "snr_cut":3.0,
