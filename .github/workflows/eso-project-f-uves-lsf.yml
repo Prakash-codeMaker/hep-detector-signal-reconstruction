@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   uves-lsf-inventory:
@@ -66,7 +67,6 @@ jobs:
 
   uves-wavecal-poc:
     if: contains(github.event.head_commit.message, '[run-uves-poc]')
-    needs: [uves-lsf-inventory, qc1-date-match]
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     steps:
@@ -78,15 +78,19 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential curl gzip tar libfftw3-dev liblapack-dev libblas-dev libreadline-dev libncurses-dev
-      - name: Download provenance and QC1 artifacts from this workflow run
+      - name: Download verified provenance inventory artifact
         uses: actions/download-artifact@v4
         with:
           name: eso-uves-squad-lsf-calibration-inventory
+          run-id: 49803862245
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           path: .
-      - name: Download QC1 timestamp match diagnostics
+      - name: Download verified QC1 timestamp match diagnostics
         uses: actions/download-artifact@v4
         with:
           name: eso-uves-qc1-date-matched-diagnostics
+          run-id: 49803862245
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           path: .
       - name: Install Python FITS reader
         run: python -m pip install --no-cache-dir astropy
