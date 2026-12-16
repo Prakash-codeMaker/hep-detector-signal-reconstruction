@@ -31,7 +31,8 @@ S.headers.update({"User-Agent":"SQUAD-UVES-LSF-calibration-audit/1.0 (reproducib
 
 def tap_csv(query: str) -> list[dict[str,str]]:
     r = S.get(TAP_URL, params={"REQUEST":"doQuery","LANG":"ADQL","FORMAT":"csv","QUERY":query}, timeout=120)
-    r.raise_for_status()
+    if not r.ok:
+        raise RuntimeError(f"ESO TAP HTTP {r.status_code}: {r.text[:1200]}")
     body = r.text
     if body.lstrip().startswith("<"):
         raise RuntimeError("ESO TAP returned XML instead of CSV: " + body[:1000])
@@ -39,16 +40,18 @@ def tap_csv(query: str) -> list[dict[str,str]]:
 
 
 def get_schema() -> dict[str,str]:
-    rows = tap_csv("SELECT column_name, datatype FROM TAP_SCHEMA.columns WHERE table_name='raw' AND schema_name='dbo'")
+    # ESO's public CalSelector example queries dbo.raw directly. Discover its
+    # field names from a one-row query rather than assuming TAP_SCHEMA layout.
+    rows = tap_csv("SELECT TOP 1 * FROM dbo.raw")
     if not rows:
-        rows = tap_csv("SELECT column_name, datatype FROM TAP_SCHEMA.columns WHERE table_name='raw'")
+        raise RuntimeError("SELECT TOP 1 * FROM dbo.raw returned no metadata row")
     cols = {}
-    for r in rows:
-        k = (r.get("column_name") or "").strip().lower()
-        if k:
-            cols[k] = (r.get("datatype") or "").strip()
+    for key in rows[0].keys():
+        name = (key or "").strip().lower()
+        if name:
+            cols[name] = "double" if name in ("mjd_obs", "mjd") else ""
     if not cols:
-        raise RuntimeError("Could not inspect TAP_SCHEMA.columns for dbo.raw")
+        raise RuntimeError("Could not discover dbo.raw column names")
     return cols
 
 
