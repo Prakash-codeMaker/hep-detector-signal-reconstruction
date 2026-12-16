@@ -37,6 +37,8 @@ jobs:
             -o uves_products/J003023-181956_Final_Spectrum.tar.gz
           tar -tzf uves_products/J003023-181956_Final_Spectrum.tar.gz \
             | tee uves_products/final_spectrum_tar_listing.txt | head -80 || true
+          tar -xzf uves_products/J003023-181956_Final_Spectrum.tar.gz \
+            -C uves_products J003023-181956/J003023-181956.fits
 
           python - <<'PY'
           import json, pathlib, tarfile
@@ -80,6 +82,32 @@ jobs:
               report["ancillary_tar_members"] = [
                   {"name":m.name,"size":m.size} for m in tf.getmembers()[:100]
               ]
+          ancillary_path=pathlib.Path("uves_products/J003023-181956/J003023-181956.fits")
+          with fits.open(ancillary_path,memmap=True) as ah:
+              a=np.asarray(ah[0].data).squeeze()
+              if a.ndim != 2:
+                  raise RuntimeError(f"Expected 2-D nine-array ancillary primary HDU, got {a.shape}")
+              if a.shape[0] == 9:
+                  planes=a
+              elif a.shape[1] == 9:
+                  planes=a.T
+              else:
+                  raise RuntimeError(f"Cannot identify nine ancillary arrays in shape {a.shape}")
+              report["ancillary_fits"]={
+                  "filename":str(ancillary_path),
+                  "shape":list(a.shape),
+                  "header":{"UP_DISP":ah[0].header.get("UP_DISP"),
+                            "UP_TEXP":ah[0].header.get("UP_TEXP"),
+                            "SPEC_RES":ah[0].header.get("SPEC_RES")},
+                  "array_rows":[
+                      {"index":i,"description":ah[0].header.get(f"UP_ARR{i+1:02d}"),
+                       "finite_count":int(np.isfinite(planes[i]).sum()),
+                       "median":float(np.nanmedian(planes[i])),
+                       "min":float(np.nanmin(planes[i])),
+                       "max":float(np.nanmax(planes[i]))}
+                      for i in range(9)
+                  ]
+              }
           with open("uves_products/source_inspection.json","w") as f:
               json.dump(report,f,indent=2)
           print("SQUAD_SOURCE_INSPECTION="+json.dumps(report,allow_nan=False))
@@ -110,26 +138,61 @@ jobs:
               row = table_hdu.data[0]
               wave = np.asarray(row["WAVE"]).squeeze().astype(float)
               flux = np.asarray(row["FLUX"]).squeeze().astype(float)
-              error = np.asarray(row["ERR"]).squeeze().astype(float)
-              n = min(wave.size,flux.size,error.size)
-              wave,flux,error=wave[:n],flux[:n],error[:n]
-              valid = np.isfinite(wave)&np.isfinite(flux)&np.isfinite(error)&(error>0)
+              phase3_error = np.asarray(row["ERR"]).squeeze().astype(float)
+              n = min(wave.size,flux.size,phase3_error.size)
+              wave,flux,phase3_error=wave[:n],flux[:n],phase3_error[:n]
               status_counts = {}
+              valid = np.isfinite(wave)&np.isfinite(flux)&np.isfinite(phase3_error)
               if "STATUS" in names:
                   status = np.asarray(row["STATUS"]).squeeze()[:n]
                   u,c=np.unique(status,return_counts=True)
                   status_counts={str(x):int(y) for x,y in zip(u,c)}
                   valid &= (status == 1)
-              if "NPBCLIP" in names:
-                  contributors=np.asarray(row["NPBCLIP"]).squeeze()[:n]
+              if "NPACLIP" in names:
+                  contributors=np.asarray(row["NPACLIP"]).squeeze()[:n]
                   valid &= (contributors > 0)
-              order=np.argsort(wave)
-              wave,flux,error,valid=wave[order],flux[order],error[order],valid[order]
+
+          # SQUAD ancillary array 3 (UP_ARR03) is the expected fluctuation
+          # after redispersion/coaddition; official notes recommend it for
+          # chi-squared/profile fitting because it better reflects pixel-to-pixel
+          # fluctuations and correlations than the formal independent-pixel ERR.
+          ancillary_path="uves_products/J003023-181956/J003023-181956.fits"
+          with fits.open(ancillary_path,memmap=True) as ah:
+              anc=np.asarray(ah[0].data).squeeze()
+              if anc.ndim != 2:
+                  raise RuntimeError(f"Unexpected ancillary array shape {anc.shape}")
+              if anc.shape[0] == 9:
+                  planes=anc
+              elif anc.shape[1] == 9:
+                  planes=anc.T
+              else:
+                  raise RuntimeError(f"Cannot identify nine ancillary arrays in shape {anc.shape}")
+              if planes.shape[1] != n:
+                  raise RuntimeError(f"Phase3/ancillary wavelength lengths differ: {n} vs {planes.shape[1]}")
+              ancillary_flux=np.asarray(planes[0],dtype=float)
+              ancillary_formal_error=np.asarray(planes[1],dtype=float)
+              expected_fluctuation=np.asarray(planes[2],dtype=float)
+              ancillary_status=np.asarray(planes[4])
+              np_after_clip=np.asarray(planes[6])
+          # Confirm the independently packaged spectrum is aligned with the
+          # Phase 3 product before using the extra uncertainty array.
+          agreement=np.nanmedian(np.abs(ancillary_flux-flux))
+          if agreement > 1e-5:
+              raise RuntimeError(f"Phase3 and ancillary normalized flux disagree: median abs diff={agreement}")
+          valid &= (ancillary_status == 1)
+          valid &= (np_after_clip > 0)
+          valid &= np.isfinite(phase3_error)&(phase3_error>0)
+          valid &= np.isfinite(expected_fluctuation)&(expected_fluctuation>0)
+          order=np.argsort(wave)
+          wave,flux,phase3_error,expected_fluctuation,valid=(
+              wave[order],flux[order],phase3_error[order],expected_fluctuation[order],valid[order]
+          )
 
           if int(valid.sum()) < 100000:
               raise RuntimeError(f"Unexpected number of valid spectrum pixels: {valid.sum()}")
           median_flux=float(np.nanmedian(flux[valid]))
-          median_error=float(np.nanmedian(error[valid]))
+          median_phase3_error=float(np.nanmedian(phase3_error[valid]))
+          median_expected_fluctuation=float(np.nanmedian(expected_fluctuation[valid]))
           if not (0.75 < median_flux < 1.25):
               raise RuntimeError(
                   "The selected ESO Phase 3 FLUX column does not look continuum-normalised; "
@@ -139,7 +202,7 @@ jobs:
           # These are already continuum-normalized Phase 3 arrays. Do not
           # re-fit a continuum; retain only valid samples and their 1-sigma errors.
           input_flux=np.where(valid,flux,np.nan)[None,:]
-          input_error=np.where(valid,error,np.nan)[None,:]
+          input_error=np.where(valid,expected_fluctuation,np.nan)[None,:]
           output="normalized_inputs/HE0027_SQUAD_DR1.fits"
           primary=fits.PrimaryHDU()
           primary.header["OBJECT"]="J003023-181956"
@@ -191,7 +254,8 @@ jobs:
                       else:
                           lo=max(lo,midpoint)
                       m=valid&(wave>=lo)&(wave<=hi)
-                      x=wave[m]; f=flux[m]; e=error[m]
+                      x=wave[m]; f=flux[m]
+                      e_expected=expected_fluctuation[m]; e_phase3=phase3_error[m]
                       rec={"rest_wavelength_A":rest,"observed_centre_A":centre,
                            "velocity_half_window_kms":vwin,
                            "window_bounds_A":[float(lo),float(hi)],
@@ -204,13 +268,16 @@ jobs:
                           if x.size>2:
                               weights[1:-1]=(dx[:-1]+dx[1:])/2
                           ew_obs=float(np.trapz(1-f,x))
-                          sig_obs=float(np.sqrt(np.sum((weights*e)**2)))
+                          sig_obs_expected=float(np.sqrt(np.sum((weights*e_expected)**2)))
+                          sig_obs_phase3=float(np.sqrt(np.sum((weights*e_phase3)**2)))
                           rec.update({
                               "EW_rest_A":ew_obs/(1+z_dla),
-                              "EW_stat_error_A":sig_obs/(1+z_dla),
-                              "EW_significance":ew_obs/sig_obs if sig_obs>0 else None,
+                              "EW_stat_error_A":sig_obs_expected/(1+z_dla),
+                              "EW_stat_error_phase3_ERR_A":sig_obs_phase3/(1+z_dla),
+                              "EW_significance":ew_obs/sig_obs_expected if sig_obs_expected>0 else None,
                               "median_normalized_flux":float(np.nanmedian(f)),
-                              "median_normalized_error":float(np.nanmedian(e)),
+                              "median_expected_fluctuation":float(np.nanmedian(e_expected)),
+                              "median_phase3_ERR":float(np.nanmedian(e_phase3)),
                           })
                       else:
                           rec["status"]="insufficient_valid_pixels"
@@ -239,7 +306,10 @@ jobs:
               "valid_fraction":float(valid.mean()),
               "status_value_counts":status_counts,
               "median_continuum_normalized_flux":median_flux,
-              "median_1sigma_error":median_error,
+              "median_phase3_ERR":median_phase3_error,
+              "median_expected_fluctuation":median_expected_fluctuation,
+              "uncertainty_array_used":"SQUAD ancillary UP_ARR03 / ARRAY3 expected fluctuation",
+              "ancillary_flux_median_abs_difference":float(agreement),
               "nominal_spectral_resolution_R":spec_res,
               "median_pixel_spacing_A":float(np.nanmedian(np.diff(wave))),
               "direct_EW_measurements":ew_report,
