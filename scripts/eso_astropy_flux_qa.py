@@ -17,6 +17,7 @@ LINES = {"CIV": [1548.1949, 1550.7700], "MgII": [2796.3552, 2803.5325]}
 with fits.open(P3, memmap=True) as hdus:
     tab = next(h for h in hdus if getattr(getattr(h, "data", None), "names", None)
                and {"WAVE", "FLUX", "ERR"}.issubset(set(h.data.names)))
+    column_names = column_names
     row = tab.data[0]
     wave = np.asarray(row["WAVE"]).squeeze().astype(float)
     p3_flux = np.asarray(row["FLUX"]).squeeze().astype(float)
