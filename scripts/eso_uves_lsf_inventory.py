@@ -114,6 +114,20 @@ def parse_votable(xml_bytes: bytes):
     return rows
 
 
+def parse_description_flags(description: str):
+    """Parse key="value" flags embedded in ESO DataLink descriptions."""
+    return {
+        key: value
+        for key, value in re.findall(r'([A-Za-z_][A-Za-z0-9_]*)="([^"]*)"', description or "")
+    }
+
+
+def archive_id_from_ivo(identifier: str):
+    """Convert ivo://eso.org/ID?DP.ID to its ESO DP.ID identifier."""
+    value = str(identifier or "")
+    return value.split("?", 1)[1] if "?" in value else value
+
+
 def calibration_associations(raw_dp_id: str):
     identifier = f"ivo://eso.org/ID?{raw_dp_id}"
     url = DATALINK_URL + "?" + urllib.parse.urlencode({
@@ -123,21 +137,33 @@ def calibration_associations(raw_dp_id: str):
     xml = fetch(url)
     rows = parse_votable(xml)
     main = next((r for r in rows if r.get("semantics") == "#this"), {})
-    calibration_rows = [
-        r for r in rows
-        if (r.get("semantics") == "#calibration" or
-            str(r.get("eso_category", "")).upper().startswith("LINE_TABLE"))
-    ]
+    calibration_rows = [r for r in rows if r.get("semantics") == "#calibration"]
     line_tables = [
         r for r in calibration_rows
         if "LINE_TABLE" in str(r.get("eso_category", "")).upper()
     ]
+    raw_arc_rows = [
+        r for r in calibration_rows
+        if str(r.get("eso_category", "")).upper().startswith("ARC_LAMP")
+    ]
+    main_description = main.get("description", "")
     return {
         "url": url,
         "rows": rows,
-        "main_description": main.get("description", ""),
+        "main_description": main_description,
+        "main_flags": parse_description_flags(main_description),
         "line_tables": line_tables,
         "all_calibrations": calibration_rows,
+        "raw_arc_exposures": [
+            {
+                "dp_id": archive_id_from_ivo(r.get("ID", "")),
+                "ivo_id": r.get("ID", ""),
+                "eso_category": r.get("eso_category", ""),
+                "access_url": r.get("access_url", ""),
+                "description": r.get("description", ""),
+            }
+            for r in raw_arc_rows
+        ],
         "row_count": len(rows),
     }
 
@@ -357,9 +383,26 @@ def main():
             main_desc = assoc["main_description"]
             compact = {
                 "raw_dp_id": raw_id,
+                "requested_mode": "Raw2Master",
+                "reported_mode": assoc["main_flags"].get("mode", ""),
+                "reported_certified": assoc["main_flags"].get("certified", ""),
+                "reported_complete": assoc["main_flags"].get("complete", ""),
+                "reported_messages": assoc["main_flags"].get("messages", ""),
                 "row_count": assoc["row_count"],
                 "main_description": main_desc,
                 "line_table_count": len(assoc["line_tables"]),
+                "raw_arc_exposure_count": len(assoc["raw_arc_exposures"]),
+                "raw_arc_exposures": assoc["raw_arc_exposures"],
+                "calibration_records": [
+                    {
+                        "dp_id": archive_id_from_ivo(r.get("ID", "")),
+                        "ivo_id": r.get("ID", ""),
+                        "eso_category": r.get("eso_category", ""),
+                        "access_url": r.get("access_url", ""),
+                        "description": r.get("description", ""),
+                    }
+                    for r in assoc["all_calibrations"]
+                ],
                 "all_calibration_categories": sorted(set(
                     str(r.get("eso_category", "")) for r in assoc["all_calibrations"]
                 )),
@@ -407,9 +450,19 @@ def main():
         "phase3_products": len(report["samples"]),
         "unique_raw_science_exposures": len(all_raw_ids),
         "calselector_associations": len(report["calibration_associations"]),
+        "associations_reported_as_raw2raw_fallback": sum(
+            str(r.get("reported_mode", "")).lower() == "raw2raw"
+            for r in report["calibration_associations"]
+        ),
         "associations_with_line_table": sum(
             int(r.get("line_table_count", 0)) > 0 for r in report["calibration_associations"]
         ),
+        "unique_raw_arc_exposures": len({
+            arc.get("dp_id")
+            for assoc in report["calibration_associations"]
+            for arc in assoc.get("raw_arc_exposures", [])
+            if arc.get("dp_id")
+        }),
         "line_table_products_inspected": sum(
             "hdus" in r for r in report["line_table_products"]
         ),
@@ -422,7 +475,9 @@ def main():
     }
     (OUT / "uves_lsf_inventory.json").write_text(json.dumps(report, indent=2, allow_nan=False))
     with (OUT / "calibration_associations.csv").open("w", newline="") as f:
-        fields = ["raw_dp_id", "row_count", "main_description", "line_table_count",
+        fields = ["raw_dp_id", "requested_mode", "reported_mode", "reported_certified",
+                  "reported_complete", "reported_messages", "row_count", "main_description",
+                  "line_table_count", "raw_arc_exposure_count", "raw_arc_exposures",
                   "all_calibration_categories", "association_error"]
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
