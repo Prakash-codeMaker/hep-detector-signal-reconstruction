@@ -119,6 +119,10 @@ jobs:
               send "$env(HOME)/eso-uves/pipeline\r"
               exp_continue
             }
+            -re {Directory .* does not exist, create \? \[Y/n\]} {
+              send "y\r"
+              exp_continue
+            }
             eof
           }
           set wait_result [wait]
