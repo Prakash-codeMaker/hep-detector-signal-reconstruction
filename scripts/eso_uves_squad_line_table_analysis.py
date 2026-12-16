@@ -188,7 +188,7 @@ def resolve_science_dp_id(date_obs: str, raw_ids: set[str]) -> str:
 def normalize_archive_dp_id(value: str) -> str:
     """Normalize a science ARCFILE basename to its ESO DP.ID."""
     name = Path((value or "").strip()).name
-    name = re.sub(r"\\.fits(?:\\.fz)?$", "", name, flags=re.IGNORECASE)
+    name = re.sub(r"\.fits(?:\.fz)?$", "", name, flags=re.IGNORECASE)
     return name if name.startswith("UVES.") else ""
 
 
