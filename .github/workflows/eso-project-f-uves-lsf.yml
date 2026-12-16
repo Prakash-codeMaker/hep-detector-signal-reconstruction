@@ -141,7 +141,7 @@ jobs:
               send "y\r"
               exp_continue
             }
-            eof
+            eof {}
             timeout {
               puts stderr "Timed out waiting for the ESO UVES installer to finish or request another known path."
               exit 124
