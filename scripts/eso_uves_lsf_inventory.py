@@ -207,7 +207,11 @@ def inspect_line_table(path: Path, raw_dp_id: str, row: dict):
                         hasattr(hdu.data, "__len__") else None,
                 "columns": [], "qc_header": header_qc_values(hdu),
                 "history_cards": [str(v) for v in hdu.header.get("HISTORY", [])],
-                "extraction_window": ((i - 1) // 3 + 1) if i >= 1 and (i - 1) % 3 == 0 else None,
+                "extraction_window": (
+                    int(match.group(1))
+                    if (match := re.search(r"WIN([123])", str(hdu.header.get("EXTNAME", hdu.name)).upper()))
+                    else None
+                ),
             }
             data = hdu.data
             if getattr(data, "names", None):
@@ -231,8 +235,12 @@ def inspect_line_table(path: Path, raw_dp_id: str, row: dict):
                 fwhm_pix_key = pick([r"FWHM", r"FWHM_PIX", r"WIDTH", r"LINE_FWHM"])
                 sigma_pix_key = pick([r"XWIDTH", r"LINE_SIGMA", r"SIGMA_PIX"])
                 local_dispersion_key = pick([r"PIXEL", r"DISP", r"DLAMBDA_DPIX"])
-                selected_key = pick([r"NLINSOL", r"SELECT"])
-                x_key = pick([r"X", r"XPOS", r"PIX", r"PIXEL", r"LINE_X"])
+                # SELECT is the line-table membership flag; NLinSol is a count/QC
+                # field and must not be treated as a Boolean selection mask.
+                selected_key = pick([r"SELECT"])
+                # Pixel in the current UVES line-table schema is local dispersion
+                # [A/pixel], not a detector coordinate.
+                x_key = pick([r"X", r"XPOS", r"XPIXEL", r"PIXELPOS", r"LINE_X"])
                 order_key = pick([r"ORDER", r"EORDER", r"ECHELLE_ORDER", r"ORD"])
 
                 wave = arrays.get(wave_key) if wave_key else None
@@ -288,7 +296,10 @@ def inspect_line_table(path: Path, raw_dp_id: str, row: dict):
                     with np.errstate(divide="ignore", invalid="ignore"):
                         rr = wave[:n] / fwhm_ang
                     good &= np.isfinite(rr) & (rr > 0)
-                    window_number = ((i - 1) // 3 + 1) if i >= 1 and (i - 1) % 3 == 0 else None
+                    window_match = re.search(
+                        r"WIN([123])", str(hdu.header.get("EXTNAME", hdu.name)).upper()
+                    )
+                    window_number = int(window_match.group(1)) if window_match else None
                     for k in np.flatnonzero(good):
                         item["derived_resolution_points"].append({
                             "raw_dp_id": raw_dp_id,
@@ -309,7 +320,8 @@ def inspect_line_table(path: Path, raw_dp_id: str, row: dict):
 
                 # If FWHM is in detector pixels, derive d(lambda)/d(pixel) within echelle order.
                 # This only gives valid R if the table supplies measured pixel centroids plus wavelengths.
-                if wave is not None and fwhm_pix is not None and x is not None:
+                if (wave is not None and fwhm_pix is not None and x is not None
+                        and x_key != local_dispersion_key):
                     n = min(len(wave), len(fwhm_pix), len(x))
                     if order is not None:
                         n = min(n, len(order))
