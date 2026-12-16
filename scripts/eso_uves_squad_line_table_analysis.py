@@ -19,7 +19,10 @@ import numpy as np
 from astropy.io import fits
 
 ROOT = Path.cwd()
-REDUCTION_SEARCH_ROOT = ROOT / "squad_archive_probe/reduction_extract"
+REDUCTION_SEARCH_ROOTS = [
+    ROOT / "reduction_extract",  # actions/download-artifact strips the uploaded root folder
+    ROOT / "squad_archive_probe/reduction_extract",  # direct/local execution layout
+]
 OUT = ROOT / "squad_archive_probe/lsf_analysis"
 TARGET_DP_ID = "UVES.2011-11-04T00:36:20.079"
 TARGET_RAW_NAME = "q0027m1836_sci_564_06.fits"
@@ -194,25 +197,30 @@ def main() -> int:
     expected_targets = ["J000149-015939", "J003023-181956", "J010516-184642"]
     reduction_roots: list[Path] = []
     for target_name in expected_targets:
-        candidates = [
-            REDUCTION_SEARCH_ROOT / target_name,
-            REDUCTION_SEARCH_ROOT / "reduction" / target_name,
-            ROOT / "reduction_extract" / "reduction" / target_name,
-        ]
+        candidates = []
+        for base in REDUCTION_SEARCH_ROOTS:
+            candidates.extend([
+                base / target_name,
+                base / target_name / target_name,
+                base / "reduction" / target_name,
+            ])
+        # The original single-target probe used a top-level "reduction" directory.
+        candidates.append(ROOT / "reduction_extract" / "reduction" / target_name)
         for candidate in candidates:
             if candidate.is_dir() and any(candidate.rglob("wpol_*.fits")):
                 reduction_roots.append(candidate)
                 break
     if not reduction_roots:
-        # Last-resort discovery: select the highest target-specific directory
-        # that contains WPol FITS tables, not a hard-coded tar directory layout.
-        for wpol in REDUCTION_SEARCH_ROOT.rglob("wpol_*.fits"):
-            candidate = wpol.parents[2]
-            if candidate.is_dir() and candidate not in reduction_roots:
-                reduction_roots.append(candidate)
+        # Last-resort discovery: find a target folder containing WPol files.
+        for base in REDUCTION_SEARCH_ROOTS:
+            for wpol in base.rglob("wpol_*.fits"):
+                candidate = wpol.parents[2]
+                if candidate.is_dir() and candidate not in reduction_roots:
+                    reduction_roots.append(candidate)
     if not reduction_roots:
+        checked = ", ".join(str(p) for p in REDUCTION_SEARCH_ROOTS)
         raise FileNotFoundError(
-            f"Could not locate extracted SQUAD WPol tables beneath {REDUCTION_SEARCH_ROOT}"
+            f"Could not locate extracted SQUAD WPol tables beneath: {checked}"
         )
     OUT.mkdir(parents=True, exist_ok=True)
 
