@@ -1,0 +1,31 @@
+name: ESO SQUAD multi-sightline noise and Voigt validation
+
+on:
+  push:
+    branches:
+      - eso-project-f-voigt-fit
+
+permissions:
+  contents: read
+
+jobs:
+  multisightline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install scientific Python stack
+        run: python -m pip install --no-cache-dir "numpy<2" scipy astropy matplotlib
+      - name: Download SQUAD DR1 spectra and validate multiple DLA systems
+        run: python scripts/eso_multi_sightline_validation.py
+      - name: Upload multi-sightline validation evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: eso-squad-multisightline-noise-voigt-validation
+          path: |
+            multi_sightline_data/
+            multi_sightline_results/
+          retention-days: 7
