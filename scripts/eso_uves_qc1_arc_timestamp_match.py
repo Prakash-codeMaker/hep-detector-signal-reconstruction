@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Compare associated UVES arc DP_ID timestamps with same-date QC1 rows.
+"""Match associated UVES arc DP_ID timestamps with QC1 MJD timestamps.
 
-Queries all calendar dates represented by the associated arc exposures.
+QC1 civil_date is a night label and may differ by one day from the UTC date
+implied by mjd_obs. Querying the arc date and preceding civil date captures
+both conventions. DP_ID equality is not claimed because QC1 omits that field.
 """
 import csv
 import datetime as dt
@@ -11,7 +13,7 @@ import statistics
 import time
 import urllib.parse
 import urllib.request
-from collections import defaultdict
+from collections import defaultdict, Counter
 from pathlib import Path
 
 ROOT = Path.cwd()
@@ -25,7 +27,7 @@ ENDPOINT = "https://archive.eso.org/bin/qc1_cgi"
 
 
 def get(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "SQUAD-UVES-QC1-arc-match/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "SQUAD-UVES-QC1-arc-match/1.1"})
     with urllib.request.urlopen(req, timeout=90) as response:
         return response.read()
 
@@ -52,6 +54,29 @@ def arc_time(dp_id):
     return dt.datetime.strptime(stamp, fmt).replace(tzinfo=dt.timezone.utc)
 
 
+def parse_rows(body, day, url):
+    rows, errors = [], []
+    for line_no, line in enumerate(body.decode("utf-8", "replace").splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("!") or line.startswith("<"):
+            continue
+        values = line.split()
+        if len(values) != len(FIELDS) or values[1] != day.replace("-", ""):
+            errors.append({"line": line_no, "text": line[:250]})
+            continue
+        row = dict(zip(FIELDS, values))
+        for col in ("mjd_obs", "resol_med", "resol_rms", "fwhm_med",
+                    "nlin_sol", "lambda_central", "slit_width"):
+            try:
+                row[col] = float(row[col])
+            except (TypeError, ValueError):
+                row[col] = None
+        row["source_date"] = day
+        row["query_url"] = url
+        rows.append(row)
+    return rows, errors
+
+
 def main():
     if not INV.exists():
         raise FileNotFoundError(f"Required inventory artifact missing: {INV}")
@@ -62,76 +87,78 @@ def main():
             dp = raw.get("dp_id")
             if not dp:
                 continue
-            item = arcs.setdefault(dp, {"dp_id": dp, "categories": set(), "science_ids": set()})
-            item["categories"].add(raw.get("eso_category", ""))
-            item["science_ids"].add(assoc.get("raw_dp_id", ""))
+            a = arcs.setdefault(dp, {"dp_id": dp, "categories": set(), "science_ids": set()})
+            a["categories"].add(raw.get("eso_category", ""))
+            a["science_ids"].add(assoc.get("raw_dp_id", ""))
 
     items = []
     for dp, a in arcs.items():
         t = arc_time(dp)
         cats = sorted(x for x in a["categories"] if x)
         arm = "BLUE" if any("BLUE" in x.upper() for x in cats) else "RED"
-        chips = ["B"] if arm == "BLUE" else ["L", "U"]
-        items.append({"dp_id": dp, "time": t, "day": t.date().isoformat(),
-                      "category": "|".join(cats), "arm": arm, "chips": chips,
-                      "science_ids": sorted(x for x in a["science_ids"] if x)})
+        items.append({
+            "dp_id": dp, "time": t, "day": t.date().isoformat(),
+            "category": "|".join(cats), "arm": arm,
+            "chips": ["B"] if arm == "BLUE" else ["L", "U"],
+            "science_ids": sorted(x for x in a["science_ids"] if x),
+        })
 
-    date_arcs = defaultdict(list)
-    for a in items:
-        date_arcs[a["day"]].append(a)
+    arc_dates = {a["day"] for a in items}
+    # ESO's civil_date is an observing-night label; query both that date and
+    # the immediately preceding civil date for every arc UTC date.
+    query_dates = set(arc_dates)
+    query_dates.update(
+        (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()
+        for day in arc_dates
+    )
 
-    qc1_by_day_chip = defaultdict(list)
+    qc1_by_source_date_chip = defaultdict(list)
     query_log, errors = [], []
-    for day in sorted(date_arcs):
+    for day in sorted(query_dates):
         url = day_url(day)
-        print(f"QC1 {day}: {len(date_arcs[day])} arc IDs", flush=True)
         try:
             body = get(url)
-            nrows, bad = 0, 0
-            for line_no, line in enumerate(body.decode("utf-8", "replace").splitlines(), 1):
-                line = line.strip()
-                if not line or line.startswith("!") or line.startswith("<"):
-                    continue
-                values = line.split()
-                if len(values) != len(FIELDS) or values[1] != day.replace("-", ""):
-                    bad += 1
-                    errors.append({"date": day, "line": line_no, "text": line[:250]})
-                    continue
-                row = dict(zip(FIELDS, values))
-                for col in ("mjd_obs", "resol_med", "resol_rms", "fwhm_med",
-                            "nlin_sol", "lambda_central", "slit_width"):
-                    try:
-                        row[col] = float(row[col])
-                    except (TypeError, ValueError):
-                        row[col] = None
-                row["source_date"] = day
-                row["query_url"] = url
-                qc1_by_day_chip[(day, row["chip"])].append(row)
-                nrows += 1
-            query_log.append({"date": day, "arc_count": len(date_arcs[day]),
-                              "qc1_rows": nrows, "parse_errors": bad, "url": url,
-                              "http_success": True, "response_bytes": len(body)})
-            print(f"  rows={nrows}; parse_errors={bad}", flush=True)
+            rows, bad = parse_rows(body, day, url)
+            for row in rows:
+                qc1_by_source_date_chip[(day, row["chip"])].append(row)
+            query_log.append({
+                "source_civil_date": day, "qc1_rows": len(rows),
+                "parse_errors": len(bad), "http_success": True,
+                "response_bytes": len(body), "url": url,
+            })
+            errors.extend({"date": day, **x} for x in bad)
+            print(f"QC1 civil_date={day}: rows={len(rows)} parse_errors={len(bad)}", flush=True)
         except Exception as exc:
-            query_log.append({"date": day, "arc_count": len(date_arcs[day]),
-                              "qc1_rows": 0, "url": url, "http_success": False,
-                              "error": str(exc)})
+            query_log.append({
+                "source_civil_date": day, "qc1_rows": 0,
+                "http_success": False, "url": url, "error": str(exc),
+            })
             errors.append({"date": day, "fetch_error": str(exc)})
 
     matches = []
     for a in items:
-        mjd_arc = (a["time"] - EPOCH).total_seconds() / 86400.0
+        arc_mjd = (a["time"] - EPOCH).total_seconds() / 86400.0
+        previous_day = (dt.date.fromisoformat(a["day"]) - dt.timedelta(days=1)).isoformat()
         for chip in a["chips"]:
-            candidates = qc1_by_day_chip.get((a["day"], chip), [])
-            best = min(candidates, key=lambda r: abs(r["mjd_obs"] - mjd_arc)) if candidates else None
-            delta = abs(best["mjd_obs"] - mjd_arc) * 86400 if best else None
+            # Compare the QC1 MJD timestamp across both civil-date conventions.
+            candidates = (
+                qc1_by_source_date_chip.get((previous_day, chip), [])
+                + qc1_by_source_date_chip.get((a["day"], chip), [])
+            )
+            best = min(candidates, key=lambda r: abs(r["mjd_obs"] - arc_mjd)) if candidates else None
+            delta = abs(best["mjd_obs"] - arc_mjd) * 86400.0 if best else None
+            qc1_utc = EPOCH + dt.timedelta(days=best["mjd_obs"]) if best and best["mjd_obs"] is not None else None
             matches.append({
                 "arc_dp_id": a["dp_id"], "arc_utc": a["time"].isoformat(),
-                "arc_date": a["day"], "arc_category": a["category"], "arm": a["arm"],
-                "expected_chip": chip, "associated_science_count": len(a["science_ids"]),
+                "arc_utc_date": a["day"], "arc_category": a["category"],
+                "arm": a["arm"], "expected_chip": chip,
+                "associated_science_count": len(a["science_ids"]),
                 "associated_science_ids": "|".join(a["science_ids"]),
-                "qc1_rows_same_date_chip": len(candidates),
-                "nearest_delta_seconds": round(delta, 3) if delta is not None else "",
+                "qc1_candidate_rows_two_civil_dates": len(candidates),
+                "nearest_qc1_source_civil_date": best["source_date"] if best else "",
+                "nearest_qc1_utc_date_from_mjd": qc1_utc.date().isoformat() if qc1_utc else "",
+                "nearest_delta_seconds": round(delta, 4) if delta is not None else "",
+                "nearest_delta_minutes": round(delta / 60, 4) if delta is not None else "",
                 "qc1_mjd_obs": best["mjd_obs"] if best else "",
                 "qc1_resol_med": best["resol_med"] if best else "",
                 "qc1_resol_rms": best["resol_rms"] if best else "",
@@ -149,64 +176,78 @@ def main():
                 "within_1h": delta is not None and delta <= 3600,
             })
 
-    available = [r["nearest_delta_seconds"] for r in matches if r["nearest_delta_seconds"] != ""]
-    arc_with_row = {r["arc_dp_id"] for r in matches if r["nearest_delta_seconds"] != ""}
-    arc_within_1s = {r["arc_dp_id"] for r in matches if r["within_1s"]}
+    deltas = [r["nearest_delta_seconds"] for r in matches if r["nearest_delta_seconds"] != ""]
     by_category = {}
     for cat in sorted({r["arc_category"] for r in matches}):
-        selected = [r for r in matches if r["arc_category"] == cat]
+        sel = [r for r in matches if r["arc_category"] == cat]
         by_category[cat] = {
-            "arc_chip_pairs": len(selected),
-            "pairs_with_same_date_chip_qc1": sum(r["nearest_delta_seconds"] != "" for r in selected),
-            "pairs_within_1s": sum(r["within_1s"] for r in selected),
-            "pairs_within_60s": sum(r["within_60s"] for r in selected),
-            "pairs_within_5min": sum(r["within_5min"] for r in selected),
-            "pairs_within_15min": sum(r["within_15min"] for r in selected),
-            "pairs_within_1h": sum(r["within_1h"] for r in selected),
+            "arc_chip_pairs": len(sel),
+            "pairs_with_qc1_candidate": sum(r["nearest_delta_seconds"] != "" for r in sel),
+            "pairs_within_1s": sum(r["within_1s"] for r in sel),
+            "pairs_within_60s": sum(r["within_60s"] for r in sel),
+            "pairs_within_5min": sum(r["within_5min"] for r in sel),
+            "pairs_within_15min": sum(r["within_15min"] for r in sel),
+            "pairs_within_1h": sum(r["within_1h"] for r in sel),
         }
+
+    all_qc1 = [r for rows in qc1_by_source_date_chip.values() for r in rows]
+    utc_day_offsets = Counter()
+    for row in all_qc1:
+        if row["mjd_obs"] is not None:
+            utc_day = (EPOCH + dt.timedelta(days=row["mjd_obs"])).date()
+            source_day = dt.date.fromisoformat(row["source_date"])
+            utc_day_offsets[str((utc_day - source_day).days)] += 1
+
     report = {
-        "title": "ESO UVES associated arc to QC1 timestamp comparison",
+        "title": "ESO UVES associated arc to QC1 MJD timestamp comparison",
         "retrieved_on_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "aggregate": {
-            "unique_arc_exposures": len(items), "distinct_arc_dates": len(date_arcs),
-            "qc1_dates_queried": len(query_log),
+            "unique_arc_exposures": len(items),
+            "distinct_arc_utc_dates": len(arc_dates),
+            "qc1_civil_dates_queried": len(query_dates),
             "qc1_dates_with_rows": sum(x["qc1_rows"] > 0 for x in query_log),
-            "qc1_rows_retrieved": sum(x["qc1_rows"] for x in query_log),
+            "qc1_rows_retrieved": len(all_qc1),
+            "qc1_utc_day_minus_source_civil_date_counts": dict(utc_day_offsets),
             "expected_arc_chip_pairs": len(matches),
-            "arcs_with_same_date_chip_qc1": len(arc_with_row),
-            "arcs_within_1s": len(arc_within_1s),
+            "pairs_with_qc1_candidates": sum(r["nearest_delta_seconds"] != "" for r in matches),
+            "arc_exposures_within_1s": len({r["arc_dp_id"] for r in matches if r["within_1s"]}),
             "arc_chip_pairs_within_1s": sum(r["within_1s"] for r in matches),
+            "arc_exposures_within_60s": len({r["arc_dp_id"] for r in matches if r["within_60s"]}),
             "arc_chip_pairs_within_60s": sum(r["within_60s"] for r in matches),
+            "arc_exposures_within_5min": len({r["arc_dp_id"] for r in matches if r["within_5min"]}),
             "arc_chip_pairs_within_5min": sum(r["within_5min"] for r in matches),
+            "arc_exposures_within_15min": len({r["arc_dp_id"] for r in matches if r["within_15min"]}),
             "arc_chip_pairs_within_15min": sum(r["within_15min"] for r in matches),
+            "arc_exposures_within_1h": len({r["arc_dp_id"] for r in matches if r["within_1h"]}),
             "arc_chip_pairs_within_1h": sum(r["within_1h"] for r in matches),
-            "median_nearest_delta_seconds": statistics.median(available) if available else None,
+            "median_nearest_delta_seconds": statistics.median(deltas) if deltas else None,
             "fetch_or_parse_errors": len(errors),
         },
         "by_arc_category": by_category,
         "limitations": [
-            "Only same-UTC-date QC1 entries on the expected detector chip are compared.",
-            "QC1 export lacks the calibration DP_ID, so timestamp coincidence is not direct identifier equality.",
-            "A near-exact time and compatible chip are temporal evidence, not definitive DP_ID-level linkage.",
-            "QC1 resolving power and FWHM are arc-lamp diagnostics, not the final science-coadd LSF.",
-            "Central wavelength, mode, slit width and binning are preserved per nearest row and must not be pooled.",
+            "Nearest rows are selected only from the arc UTC date and preceding QC1 civil_date, accounting for the observed date-label offset.",
+            "QC1 export omits the arc DP_ID; matching by MJD timestamp and compatible chip is strong temporal evidence, not direct identifier equality.",
+            "Where multiple QC1 rows share a chip, the closest MJD timestamp is selected; its mode, central wavelength, slit width and binning are retained for inspection.",
+            "QC1 resolving power and FWHM remain arc-lamp diagnostics, not a final science-coadd LSF or a non-Gaussian LSF kernel.",
         ],
         "query_log": query_log, "errors": errors,
     }
-    if matches:
-        with (OUT / "uves_qc1_arc_timestamp_matches.csv").open("w", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=list(matches[0]))
-            w.writeheader(); w.writerows(matches)
-    qc_rows = [r for rows in qc1_by_day_chip.values() for r in rows]
+
+    with (OUT / "uves_qc1_arc_timestamp_matches.csv").open("w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(matches[0]))
+        w.writeheader()
+        w.writerows(matches)
     with (OUT / "uves_qc1_arc_date_rows.csv").open("w", newline="") as f:
         fields = FIELDS + ["source_date", "query_url"]
         w = csv.DictWriter(f, fieldnames=fields)
-        w.writeheader(); w.writerows(qc_rows)
+        w.writeheader()
+        w.writerows(all_qc1)
     with (OUT / "uves_qc1_arc_query_log.csv").open("w", newline="") as f:
-        fields = ["date", "arc_count", "qc1_rows", "parse_errors",
-                  "http_success", "response_bytes", "url", "error"]
+        fields = ["source_civil_date", "qc1_rows", "parse_errors", "http_success",
+                  "response_bytes", "url", "error"]
         w = csv.DictWriter(f, fieldnames=fields)
-        w.writeheader(); w.writerows(query_log)
+        w.writeheader()
+        w.writerows(query_log)
     (OUT / "uves_qc1_arc_timestamp_summary.json").write_text(json.dumps(report, indent=2))
     print("UVES_ARC_QC1_AGGREGATE=" + json.dumps(report["aggregate"]), flush=True)
     print("UVES_ARC_QC1_BY_CATEGORY=" + json.dumps(by_category), flush=True)
