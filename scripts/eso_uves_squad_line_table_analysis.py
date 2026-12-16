@@ -22,6 +22,8 @@ ROOT = Path.cwd()
 REDUCTION_SEARCH_ROOT = ROOT / "squad_archive_probe/reduction_extract"
 OUT = ROOT / "squad_archive_probe/lsf_analysis"
 TARGET_DP_ID = "UVES.2011-11-04T00:36:20.079"
+TARGET_RAW_NAME = "q0027m1836_sci_564_06.fits"
+TARGET_DATE = "2011-11-04T00:36:20.079"
 FWHM_FACTOR = 2.354820045
 BIN_WIDTH_A = 50.0
 # WIN2 is the UVES optimum-extraction window. The original 84 WPol files were
@@ -379,12 +381,51 @@ def main() -> int:
                 "error": repr(exc),
             })
 
+    # Summarize each provenance-identified science exposure and chip separately.
+    by_exposure_chip: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for row in measurements:
+        if row.get("science_dp_id"):
+            by_exposure_chip.setdefault((row["science_dp_id"], row["chip"]), []).append(row)
+    all_exposure_chip_summary = []
+    for (science_dp_id, chip), rows in sorted(by_exposure_chip.items()):
+        r_values = np.asarray([x["resolving_power_R"] for x in rows], dtype=float)
+        f_values = np.asarray([x["fwhm_A"] for x in rows], dtype=float)
+        w_values = np.asarray([x["wavec_A"] for x in rows], dtype=float)
+        first = rows[0]
+        all_exposure_chip_summary.append({
+            "science_dp_id": science_dp_id,
+            "science_target": first.get("science_target", ""),
+            "science_raw_name": first.get("science_raw_name", ""),
+            "science_date_obs": first.get("science_date_obs", ""),
+            "chip": chip,
+            "canonical_window": "WIN2",
+            "accepted_line_count": len(rows),
+            "wavelength_min_A": float(np.min(w_values)),
+            "wavelength_max_A": float(np.max(w_values)),
+            "median_R": float(np.median(r_values)),
+            "p16_R": float(np.percentile(r_values, 16)),
+            "p84_R": float(np.percentile(r_values, 84)),
+            "median_FWHM_A": float(np.median(f_values)),
+            "science_link_basis": first.get("science_link_basis", ""),
+            "arc_raw_name": first.get("arc_raw_name", ""),
+            "arc_date_obs": first.get("arc_date_obs", ""),
+            "arc_link_basis": first.get("arc_link_basis", ""),
+            "mode": first.get("mode", ""),
+            "grating1_encoder": first.get("grating1_encoder", ""),
+            "grating2_encoder": first.get("grating2_encoder", ""),
+            "binx": first.get("binx", ""),
+            "biny": first.get("biny", ""),
+            "slit": first.get("slit", ""),
+        })
+
     measurement_csv = OUT / "archived_line_width_measurements.csv"
     summary_csv = OUT / "archived_line_table_summary.csv"
     bins_csv = OUT / "wavelength_binned_R_50A.csv"
+    exposure_csv = OUT / "all_science_exposure_chip_lsf_summary.csv"
     write_csv(measurement_csv, measurements, ["science_raw_name", "chip", "window", "wavec_A", "fwhm_A", "resolving_power_R"])
     write_csv(summary_csv, summaries, ["science_raw_name", "chip", "window", "median_R", "accepted_rows"])
     write_csv(bins_csv, bins_out, ["science_raw_name", "chip", "window", "wavelength_min_A", "wavelength_max_A", "n_lines", "median_R"])
+    write_csv(exposure_csv, all_exposure_chip_summary, ["science_dp_id", "science_target", "science_raw_name", "chip", "canonical_window", "accepted_line_count", "median_R"])
 
     target_summary = [
         row for row in summaries
@@ -399,7 +440,7 @@ def main() -> int:
     ]
     target = {
         "status": "complete",
-        "source": "SQUAD DR1 original Reduction ancillary archive; ESO ADP.2019-03-12T05:26:43.870",
+        "source": "SQUAD DR1 original ESO ASSON2 Reduction ancillary archive; all three DR1 Phase-3 target bundles",
         "science_dp_id": TARGET_DP_ID,
         "science_raw_name": TARGET_RAW_NAME,
         "science_date_obs": TARGET_DATE,
@@ -408,9 +449,11 @@ def main() -> int:
         "target_WIN2_wavelength_binned_R_50A": target_bins,
         "target_science_linkage_note": (
             "Same-chip line tables are directly paired where a WCALIB_SCIENCE/LINE_TABLE "
-            "header pair exists. A counterpart-chip header can identify the science exposure "
-            "but does not substitute for a missing chip-specific arc-input link."
+            "header pair exists. A counterpart-chip WCALIB_SCIENCE header can identify the "
+            "same science exposure, but it does not substitute for a missing chip-specific "
+            "arc-input link. A filename-only association is weaker and must be labelled."
         ),
+        "all_science_exposure_chip_summary": all_exposure_chip_summary,
         "total_reduction_roots": len(reduction_roots),
         "reduction_targets": [p.name for p in reduction_roots],
         "total_wpol_files": len(wpol_files),
@@ -424,10 +467,12 @@ def main() -> int:
             "line_measurements_csv": str(measurement_csv.relative_to(ROOT)),
             "file_summary_csv": str(summary_csv.relative_to(ROOT)),
             "wavelength_binned_R_csv": str(bins_csv.relative_to(ROOT)),
+            "all_science_exposure_chip_summary_csv": str(exposure_csv.relative_to(ROOT)),
         },
         "scientific_limits": [
-            "The SQUAD line tables are linked to the science exposure through the archived WCALIB_SCIENCE raw-input headers.",
-            "The linked ThAr internal filename and observation time are preserved from the matching LINE_TABLE product; this is distinct from later CalSelector Raw2Raw associations.",
+            "Science DP.IDs are resolved only where the archived WCALIB_SCIENCE DATE-OBS matches a provenance DP.ID; counterpart-chip links and filename-only links are labelled separately.",
+            "The linked ThAr internal filename and observation time are retained only for same-chip WCALIB_SCIENCE/LINE_TABLE header pairs; this is distinct from later CalSelector Raw2Raw associations.",
+            "WIN1/WIN2/WIN3 arrays were found to be identical in the original 84-file archive probe; this analysis retains optimum-extraction WIN2 once per line-table file.",
             "FWHM and R are Gaussian-equivalent arc-line diagnostics from the original per-exposure reduction, not the full non-Gaussian LSF kernel.",
             "The final multi-exposure coadd response still requires treatment of extraction, resampling, coaddition weights and independent validation.",
         ],
@@ -438,9 +483,14 @@ def main() -> int:
     print("SQUAD_ORIGINAL_LINE_TABLE_ANALYSIS=" + json.dumps({
         "status": "complete",
         "target_science_dp_id": TARGET_DP_ID,
+        "reduction_targets": [p.name for p in reduction_roots],
         "total_wpol_files": len(wpol_files),
-        "line_table_windows_analysed": len(summaries),
+        "canonical_window": "WIN2",
+        "line_table_products_analysed": len(wpol_files),
         "accepted_line_measurements": len(measurements),
+        "science_dp_ids_resolved": len({m["science_dp_id"] for m in measurements if m.get("science_dp_id")}),
+        "science_targets_covered": sorted({m["science_target"] for m in measurements if m.get("science_target")}),
+        "exposure_chip_summary_rows": len(all_exposure_chip_summary),
         "target_WIN2_summaries": target_summary,
         "target_WIN2_50A_bins": target_bins,
     }, allow_nan=False), flush=True)
