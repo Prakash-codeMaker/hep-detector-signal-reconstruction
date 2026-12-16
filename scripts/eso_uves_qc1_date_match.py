@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import json
 import re
+import statistics
 import time
 import urllib.parse
 import urllib.request
@@ -214,6 +215,40 @@ def main():
             })
             errors.append({"date": day, "error_type": "fetch", "error": str(exc)})
 
+    reference_settings = [
+        {
+            "name": "BLUE_437_B_1x1_0p4arcsec",
+            "lambda_central": 4370.0, "ins_mode": "BLU", "chip": "B",
+            "bin": "1x1", "slit_width": 0.4,
+        },
+        {
+            "name": "REDL_5800_L_1x1_0p3arcsec",
+            "lambda_central": 5800.0, "ins_mode": "RED", "chip": "L",
+            "bin": "1x1", "slit_width": 0.3,
+        },
+        {
+            "name": "REDU_5800_U_1x1_0p3arcsec",
+            "lambda_central": 5800.0, "ins_mode": "RED", "chip": "U",
+            "bin": "1x1", "slit_width": 0.3,
+        },
+    ]
+
+    def summarize_values(rows):
+        r_values = [r["resol_med"] for r in rows if r["resol_med"] is not None]
+        f_values = [r["fwhm_med"] for r in rows if r["fwhm_med"] is not None]
+        nlin_values = [r["nlin_sol"] for r in rows if r["nlin_sol"] is not None]
+        return {
+            "n": len(rows),
+            "n_dates": len({r["source_date"] for r in rows}),
+            "dates": sorted({r["source_date"] for r in rows}),
+            "median_resolving_power": statistics.median(r_values) if r_values else None,
+            "min_resolving_power": min(r_values) if r_values else None,
+            "max_resolving_power": max(r_values) if r_values else None,
+            "median_line_fwhm_pixels": statistics.median(f_values) if f_values else None,
+            "nlin_sol_non_null": len(nlin_values),
+            "median_nlin_sol": statistics.median(nlin_values) if nlin_values else None,
+        }
+
     by_target = {}
     for target, _ in SAMPLES:
         dates = {
@@ -221,6 +256,19 @@ def main():
             if target in targets
         }
         target_rows = [r for r in all_rows if r["source_date"] in dates]
+        target_reference = {}
+        for setting in reference_settings:
+            selected = [
+                r for r in target_rows
+                if r["lambda_central"] is not None
+                and abs(r["lambda_central"] - setting["lambda_central"]) < 0.01
+                and r["ins_mode"] == setting["ins_mode"]
+                and r["chip"] == setting["chip"]
+                and r["bin"] == setting["bin"]
+                and r["slit_width"] is not None
+                and abs(r["slit_width"] - setting["slit_width"]) < 0.001
+            ]
+            target_reference[setting["name"]] = summarize_values(selected)
         by_target[target] = {
             "provenance_dates": sorted(dates),
             "n_provenance_dates": len(dates),
@@ -230,6 +278,7 @@ def main():
             "rows_by_central_wavelength_A": dict(Counter(
                 str(r["lambda_central"]) for r in target_rows
             )),
+            "reference_setting_summaries": target_reference,
             "note": (
                 "Date-matched QC1 arc-lamp records; not asserted to be the exact "
                 "calibration exposure or science-coadd LSF."
@@ -246,17 +295,28 @@ def main():
 
     setup_summary = []
     for key, rows in sorted(by_setup.items()):
-        r_values = [r["resol_med"] for r in rows if r["resol_med"] is not None]
-        f_values = [r["fwhm_med"] for r in rows if r["fwhm_med"] is not None]
+        summary = summarize_values(rows)
         setup_summary.append({
             "lambda_central": key[0], "ins_mode": key[1], "chip": key[2],
-            "bin": key[3], "slit_width": key[4], "n": len(rows),
-            "median_resolving_power": sorted(r_values)[len(r_values)//2] if r_values else None,
-            "min_resolving_power": min(r_values) if r_values else None,
-            "max_resolving_power": max(r_values) if r_values else None,
-            "median_line_fwhm_pixels": sorted(f_values)[len(f_values)//2] if f_values else None,
-            "dates": sorted({r["source_date"] for r in rows}),
+            "bin": key[3], "slit_width": key[4], **summary,
         })
+
+    reference_setting_summary = {}
+    for setting in reference_settings:
+        selected = [
+            r for r in all_rows
+            if r["lambda_central"] is not None
+            and abs(r["lambda_central"] - setting["lambda_central"]) < 0.01
+            and r["ins_mode"] == setting["ins_mode"]
+            and r["chip"] == setting["chip"]
+            and r["bin"] == setting["bin"]
+            and r["slit_width"] is not None
+            and abs(r["slit_width"] - setting["slit_width"]) < 0.001
+        ]
+        reference_setting_summary[setting["name"]] = {
+            "settings": setting,
+            **summarize_values(selected),
+        }
 
     report = {
         "title": "ESO UVES QC1 date-matched wavelength-calibration diagnostics",
@@ -282,6 +342,7 @@ def main():
         },
         "by_target": by_target,
         "by_setup": setup_summary,
+        "standard_health_check_settings": reference_setting_summary,
         "query_log": query_log,
         "errors": errors,
         "limitations": [
