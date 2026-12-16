@@ -45,7 +45,7 @@ SAMPLES = [
 ]
 
 def download_product(dp_id: str) -> Path:
-    path = DATA / f"{dp_id}.fits"
+    path = DATA / (dp_id.replace(":", "-") + ".fits")
     if path.exists() and path.stat().st_size > 100_000:
         return path
     url = f"https://dataportal.eso.org/dataPortal/file/{dp_id}"
