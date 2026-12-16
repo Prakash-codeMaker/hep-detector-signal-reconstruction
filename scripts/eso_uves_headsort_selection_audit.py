@@ -17,6 +17,9 @@ HOURS_BEFORE=12.0; HOURS_AFTER=12.0
 ATTACHED_BEFORE=2.0; ATTACHED_AFTER=4.0
 EARLY_AFTER=0.2*ATTACHED_AFTER
 
+def emit(message):
+    print(message, flush=True)
+
 def tap(sql):
     params={"REQUEST":"doQuery","LANG":"ADQL","FORMAT":"text/csv","QUERY":sql}
     url=TAP+"?"+urllib.parse.urlencode(params)
@@ -116,7 +119,7 @@ def main():
             h.update({"tap_date_obs":row.get("date_obs"),"tap_dp_type":row.get("dp_type"),"tap_origfile":row.get("origfile"),"access_url":row.get("access_url")})
             cand.append(h)
         except Exception as e: failures.append({"dp_id":dp,"error":repr(e)})
-    sci_path=RAW/(SCIENCE+".fits")
+    sci_path=RAW/(re.sub(r"[^A-Za-z0-9_.-]+","_",SCIENCE)+".fits")
     if not sci_path.exists():download("https://dataportal.eso.org/dataPortal/file/"+SCIENCE,sci_path)
     sc=read_header(sci_path,SCIENCE)
     if sc["mjd_start"] is None or sc["mjd_end"] is None: raise RuntimeError("Science FITS lacks MJD-OBS/EXPTIME")
