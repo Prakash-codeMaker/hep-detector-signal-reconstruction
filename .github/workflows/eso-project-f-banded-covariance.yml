@@ -1,0 +1,29 @@
+name: ESO SQUAD banded covariance EW propagation
+
+on:
+  push:
+    branches:
+      - eso-project-f-banded-covariance
+
+permissions:
+  contents: read
+
+jobs:
+  covariance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install numerical and FITS stack
+        run: python -m pip install --no-cache-dir "numpy<2" scipy astropy
+      - name: Estimate banded ACF and propagate to EWs
+        run: python scripts/eso_banded_covariance_ew.py
+      - name: Upload covariance diagnostic results
+        uses: actions/upload-artifact@v4
+        with:
+          name: eso-squad-banded-covariance-ew-propagation
+          path: covariance_results/
+          retention-days: 7
