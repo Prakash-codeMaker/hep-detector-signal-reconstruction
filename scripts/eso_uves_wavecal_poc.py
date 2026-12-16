@@ -499,11 +499,10 @@ def main() -> int:
         (raw["LINE_REFER_TABLE"][0], "LINE_REFER_TABLE"),
     ] + bias_products
     predict = run_recipe(esorex, "uves_cal_predict", predict_entries)
-    # ESO ECH dynamic-product codes use LINE_GUESS_TABLE_ for PGUE.
-    # The predicted order table is still an ORDER_TABLE_ product; its
-    # provenance is distinguished by the separate predict output directory.
-    line_guess = product_entries(predict, "LINE_GUESS_TABLE_")
-    order_guess = product_entries(predict, "ORDER_TABLE_")
+    # UVES pipeline 6.6.1 manual (10.3.2) lists the exact PRO.CATG
+    # values produced by uves_cal_predict: LINE_GUESS_TAB_* and ORDER_GUESS_TAB_*.
+    line_guess = product_entries(predict, "LINE_GUESS_TAB_")
+    order_guess = product_entries(predict, "ORDER_GUESS_TAB_")
     if not line_guess or not order_guess:
         raise RuntimeError("uves_cal_predict did not emit both line- and order-guess tables")
 
