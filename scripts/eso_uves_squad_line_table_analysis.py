@@ -185,6 +185,63 @@ def resolve_science_dp_id(date_obs: str, raw_ids: set[str]) -> str:
     return nearest[0][1] if nearest and nearest[0][0] <= 0.25 else ""
 
 
+def normalize_archive_dp_id(value: str) -> str:
+    """Normalize a science ARCFILE basename to its ESO DP.ID."""
+    name = Path((value or "").strip()).name
+    name = re.sub(r"\\.fits(?:\\.fz)?$", "", name, flags=re.IGNORECASE)
+    return name if name.startswith("UVES.") else ""
+
+
+def load_wfxb_science_metadata(
+    wpol_path: Path,
+    raw_ids: set[str],
+    target_by_dpid: dict[str, str],
+) -> dict[str, str]:
+    """Read the matching WFXB science header and directly join ARCFILE to provenance."""
+    wfxb_path = wpol_path.with_name(wpol_path.name.replace("wpol_", "wfxb_", 1))
+    if not wfxb_path.exists():
+        return {}
+    try:
+        with fits.open(wfxb_path, memmap=False, ignore_missing_end=True) as hdul:
+            for hdu in hdul:
+                hdr = hdu.header
+                cat = category(hdr)
+                if not cat.startswith("WCALIB_SCIENCE_"):
+                    continue
+                date_obs = header_value(hdr, "DATE-OBS")
+                mjd_obs = header_value(hdr, "MJD-OBS")
+                arcfile = header_value(hdr, "ARCFILE")
+                dp_id = normalize_archive_dp_id(arcfile)
+                if dp_id in raw_ids:
+                    basis = "exact WFXB ARCFILE-to-SQUAD provenance DP.ID join"
+                else:
+                    dp_id = resolve_science_dp_id(date_obs, raw_ids)
+                    basis = (
+                        "WFXB DATE-OBS matched to SQUAD provenance DP.ID within 0.25 s"
+                        if dp_id else
+                        "WFXB WCALIB_SCIENCE header; no provenance DP.ID match"
+                    )
+                return {
+                    "science_dp_id": dp_id,
+                    "science_target": target_by_dpid.get(dp_id, ""),
+                    "science_date_obs": date_obs,
+                    "science_mjd_obs": mjd_obs,
+                    "science_arcfile": arcfile,
+                    "science_wfxb_file": str(wfxb_path.relative_to(ROOT)),
+                    "science_link_basis": basis,
+                    "mode": header_value(hdr, "HIERARCH ESO INS MODE"),
+                    "grating1_encoder": header_value(hdr, "HIERARCH ESO INS GRAT1 ENC"),
+                    "grating2_encoder": header_value(hdr, "HIERARCH ESO INS GRAT2 ENC"),
+                    "binx": header_value(hdr, "HIERARCH ESO DET WIN1 BINX"),
+                    "biny": header_value(hdr, "HIERARCH ESO DET WIN1 BINY"),
+                    "slit": header_value(hdr, "HIERARCH ESO INS SLIT1 NAME"),
+                    "category": cat,
+                }
+    except Exception as exc:
+        print(f"WARNING: could not parse WFXB science header {wfxb_path}: {exc}", flush=True)
+    return {}
+
+
 def write_csv(path: Path, rows: list[dict[str, Any]], fallback_fields: list[str]) -> None:
     fields = list(rows[0]) if rows else fallback_fields
     with path.open("w", newline="", encoding="utf-8") as handle:
@@ -243,15 +300,28 @@ def main() -> int:
             continue
         chip_link = links.get((science.lower(), chip), {})
         identity_link = chip_link or science_identity_by_name.get(science.lower(), {})
-        science_date = identity_link.get("science_date_obs", "")
-        science_dp_id = resolve_science_dp_id(science_date, raw_ids)
-        science_target = target_by_dpid.get(science_dp_id, "")
+        wfxb_link = load_wfxb_science_metadata(path, raw_ids, target_by_dpid)
+        science_date = (
+            wfxb_link.get("science_date_obs")
+            or identity_link.get("science_date_obs", "")
+        )
+        science_dp_id = (
+            wfxb_link.get("science_dp_id")
+            or resolve_science_dp_id(science_date, raw_ids)
+        )
+        science_target = (
+            wfxb_link.get("science_target")
+            or target_by_dpid.get(science_dp_id, "")
+        )
         science_link_basis = (
-            "same-chip WCALIB_SCIENCE/LINE_TABLE header pair"
-            if chip_link else
-            "counterpart-chip WCALIB_SCIENCE header plus WPol science filename"
-            if identity_link else
-            "WPol science filename only; no WCALIB_SCIENCE header link recovered"
+            wfxb_link.get("science_link_basis")
+            or (
+                "same-chip WCALIB_SCIENCE/LINE_TABLE header pair"
+                if chip_link else
+                "counterpart-chip WCALIB_SCIENCE header plus WPol science filename"
+                if identity_link else
+                "WPol science filename only; no WCALIB_SCIENCE header link recovered"
+            )
         )
         arc_link_basis = (
             "same-chip LINE_TABLE raw-input header"
@@ -313,6 +383,9 @@ def main() -> int:
                             "science_raw_name": identity_link.get("science_raw_name", science),
                             "science_date_obs": science_date,
                             "science_link_basis": science_link_basis,
+                            "science_arcfile": wfxb_link.get("science_arcfile", ""),
+                            "science_mjd_obs": wfxb_link.get("science_mjd_obs", ""),
+                            "science_wfxb_file": wfxb_link.get("science_wfxb_file", ""),
                             "arc_raw_name": chip_link.get("arc_raw_name", ""),
                             "arc_date_obs": chip_link.get("arc_date_obs", ""),
                             "arc_mjd_obs": chip_link.get("arc_mjd_obs", ""),
@@ -335,12 +408,12 @@ def main() -> int:
                             "nlinsol": float(nlinsol[idx]) if np.isfinite(nlinsol[idx]) else None,
                             "select": float(select[idx]) if np.isfinite(select[idx]) else None,
                             "pipeline_resol": float(direct_r[idx]) if np.isfinite(direct_r[idx]) else None,
-                            "mode": chip_link.get("mode", identity_link.get("mode", "")),
-                            "grating1_encoder": chip_link.get("grating1_encoder", identity_link.get("grating1_encoder", "")),
-                            "grating2_encoder": chip_link.get("grating2_encoder", identity_link.get("grating2_encoder", "")),
-                            "binx": chip_link.get("binx", identity_link.get("binx", "")),
-                            "biny": chip_link.get("biny", identity_link.get("biny", "")),
-                            "slit": chip_link.get("slit", identity_link.get("slit", "")),
+                            "mode": wfxb_link.get("mode") or chip_link.get("mode", identity_link.get("mode", "")),
+                            "grating1_encoder": wfxb_link.get("grating1_encoder") or chip_link.get("grating1_encoder", identity_link.get("grating1_encoder", "")),
+                            "grating2_encoder": wfxb_link.get("grating2_encoder") or chip_link.get("grating2_encoder", identity_link.get("grating2_encoder", "")),
+                            "binx": wfxb_link.get("binx") or chip_link.get("binx", identity_link.get("binx", "")),
+                            "biny": wfxb_link.get("biny") or chip_link.get("biny", identity_link.get("biny", "")),
+                            "slit": wfxb_link.get("slit") or chip_link.get("slit", identity_link.get("slit", "")),
                         })
 
                     r = resolving_power[accepted]
@@ -352,6 +425,9 @@ def main() -> int:
                         "science_raw_name": identity_link.get("science_raw_name", science),
                         "science_date_obs": science_date,
                         "science_link_basis": science_link_basis,
+                        "science_arcfile": wfxb_link.get("science_arcfile", ""),
+                        "science_mjd_obs": wfxb_link.get("science_mjd_obs", ""),
+                        "science_wfxb_file": wfxb_link.get("science_wfxb_file", ""),
                         "arc_raw_name": chip_link.get("arc_raw_name", ""),
                         "arc_date_obs": chip_link.get("arc_date_obs", ""),
                         "arc_link_basis": arc_link_basis,
@@ -382,6 +458,9 @@ def main() -> int:
                                 "science_raw_name": identity_link.get("science_raw_name", science),
                                 "science_date_obs": science_date,
                                 "science_link_basis": science_link_basis,
+                                "science_arcfile": wfxb_link.get("science_arcfile", ""),
+                                "science_mjd_obs": wfxb_link.get("science_mjd_obs", ""),
+                                "science_wfxb_file": wfxb_link.get("science_wfxb_file", ""),
                                 "arc_raw_name": chip_link.get("arc_raw_name", ""),
                                 "arc_link_basis": arc_link_basis,
                                 "chip": chip,
@@ -490,8 +569,9 @@ def main() -> int:
             "all_science_exposure_chip_summary_csv": str(exposure_csv.relative_to(ROOT)),
         },
         "scientific_limits": [
-            "Science DP.IDs are resolved only where the archived WCALIB_SCIENCE DATE-OBS matches a provenance DP.ID; counterpart-chip links and filename-only links are labelled separately.",
-            "The linked ThAr internal filename and observation time are retained only for same-chip WCALIB_SCIENCE/LINE_TABLE header pairs; this is distinct from later CalSelector Raw2Raw associations.",
+            "Science DP.IDs are first resolved from the same-stem WFXB WCALIB_SCIENCE ARCFILE header, which is directly matched to the SQUAD provenance list; DATE-OBS is used only as a labelled fallback.",
+            "The WFXB ARCFILE is the raw science identifier, not the ThAr calibration identifier. ThAr links are retained separately only where a same-chip WCALIB_SCIENCE/LINE_TABLE header pair exists.",
+            "A filename-only WPol association is never silently promoted to an exact science DP.ID join.",
             "WIN1/WIN2/WIN3 arrays were found to be identical in the original 84-file archive probe; this analysis retains optimum-extraction WIN2 once per line-table file.",
             "FWHM and R are Gaussian-equivalent arc-line diagnostics from the original per-exposure reduction, not the full non-Gaussian LSF kernel.",
             "The final multi-exposure coadd response still requires treatment of extraction, resampling, coaddition weights and independent validation.",
