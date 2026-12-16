@@ -66,6 +66,7 @@ jobs:
           retention-days: 14
 
   uves-wavecal-poc:
+    needs: [uves-lsf-inventory, qc1-date-match]
     if: contains(github.event.head_commit.message, '[run-uves-poc]')
     runs-on: ubuntu-22.04
     timeout-minutes: 120
@@ -82,14 +83,14 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: eso-uves-squad-lsf-calibration-inventory
-          run-id: 49803862245
+          run-id: ${{ github.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: .
       - name: Download verified QC1 timestamp match diagnostics
         uses: actions/download-artifact@v4
         with:
           name: eso-uves-qc1-date-matched-diagnostics
-          run-id: 49803862245
+          run-id: ${{ github.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: .
       - name: Install Python FITS reader
