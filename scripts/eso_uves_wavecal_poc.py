@@ -204,15 +204,29 @@ def product_entries(products: list[dict], prefix: str) -> list[tuple[Path, str]]
     ]
 
 
-def run_recipe(esorex: str, name: str, entries: list[tuple[Path, str]]) -> list[dict]:
+def run_recipe(
+    esorex: str,
+    name: str,
+    entries: list[tuple[Path, str]],
+    *,
+    recipe_args: list[str] | None = None,
+    output_label: str | None = None,
+    debug: bool = False,
+) -> list[dict]:
     if not entries:
         raise RuntimeError(f"{name}: no input SOF entries were available")
-    out_dir = PRODUCTS / name
+    label = output_label or name
+    out_dir = PRODUCTS / label
     out_dir.mkdir(parents=True, exist_ok=True)
-    sof = write_sof(name, entries)
-    log = LOGS / f"{name}.log"
-    command = [esorex, f"--output-dir={out_dir}", name, str(sof)]
-    emit(f"RUN {name}: {len(entries)} SOF entries")
+    sof = write_sof(label, entries)
+    log = LOGS / f"{label}.log"
+    command = [esorex, f"--output-dir={out_dir}", name]
+    if debug:
+        command.append("--debug")
+    if recipe_args:
+        command.extend(recipe_args)
+    command.append(str(sof))
+    emit(f"RUN {name} ({label}): {len(entries)} SOF entries")
     emit("SOF " + str(sof))
     completed = subprocess.run(
         command,
@@ -285,7 +299,12 @@ def read_qc1(path: Path, arc_dp_id: str) -> dict | None:
     return None
 
 
-def extract_line_metrics(products: list[dict], arc_dp_id: str, qc1: dict | None) -> dict:
+def extract_line_metrics(
+    products: list[dict],
+    arc_dp_id: str,
+    qc1: dict | None,
+    output_name: str = "reconstructed_line_widths",
+) -> dict:
     rows = []
     summaries = []
     for product in products:
@@ -348,7 +367,7 @@ def extract_line_metrics(products: list[dict], arc_dp_id: str, qc1: dict | None)
                         continue
 
     if rows:
-        line_csv = REPORTS / "reconstructed_line_widths.csv"
+        line_csv = REPORTS / f"{output_name}.csv"
         with line_csv.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
             writer.writeheader()
@@ -419,7 +438,7 @@ def main() -> int:
     parent, selected = choose_records(inventory)
     selected_all = [{
         "dp_id": SCIENCE_PARENT,
-        "eso_category": "SCIENCE_PARENT",
+        "eso_category": "SCIENCE_RED",
         "access_url": f"https://dataportal.eso.org/dataPortal/file/{SCIENCE_PARENT}",
     }] + selected
 
@@ -475,6 +494,7 @@ def main() -> int:
         )
 
     raw = {
+        "SCIENCE_RED": downloaded["SCIENCE_RED"],
         "BIAS_RED": downloaded["BIAS_RED"],
         "FLAT_RED": downloaded["FLAT_RED"],
         "ORDER_FLAT_RED": downloaded["ORDER_FLAT_RED"],
@@ -533,22 +553,80 @@ def main() -> int:
            (raw["LINE_INTMON_TABLE"][0], "LINE_INTMON_TABLE")]
         + bias_products + flat_products
     )
-    wavecal = run_recipe(esorex, "uves_cal_wavecal", wavecal_entries)
-    line_tables = product_entries(wavecal, "LINE_TABLE_")
-    if not line_tables:
-        raise RuntimeError("uves_cal_wavecal completed without LINE_TABLE products")
+    bootstrap_wavecal = run_recipe(
+        esorex,
+        "uves_cal_wavecal",
+        wavecal_entries,
+        output_label="uves_cal_wavecal_bootstrap",
+    )
+    bootstrap_line_tables = product_entries(bootstrap_wavecal, "LINE_TABLE_")
+    if not bootstrap_line_tables:
+        raise RuntimeError("Bootstrap uves_cal_wavecal completed without LINE_TABLE products")
 
     qc1 = read_qc1(ROOT / args.qc1_matches, "UVES.2011-11-04T12:33:55.276")
-    line_metrics = extract_line_metrics(
-        line_tables,
+    bootstrap_line_metrics = extract_line_metrics(
+        bootstrap_line_tables,
         "UVES.2011-11-04T12:33:55.276",
         qc1,
+        output_name="bootstrap_reconstructed_line_widths",
+    )
+
+    # ESO UVES manual 6.6.1, section 10.8.5: use a bootstrap line table to
+    # reduce the science frame in debug mode and obtain the object-extraction
+    # weight maps. These maps are then supplied to a second wavecal pass.
+    science_reduce_entries = (
+        [(raw["SCIENCE_RED"][0], "SCIENCE_RED")]
+        + order_tables + bootstrap_line_tables
+        + bias_products + flat_products
+    )
+    science_products = run_recipe(
+        esorex,
+        "uves_obs_scired",
+        science_reduce_entries,
+        debug=True,
+        output_label="uves_obs_scired_bootstrap",
+    )
+
+    weight_paths = sorted({
+        path for path in WORK.rglob("weights_*.fits")
+        if path.is_file() and path.stat().st_size > 2880
+    })
+    if not weight_paths:
+        raise RuntimeError(
+            "uves_obs_scired --debug produced no weights_<chipid>.fits maps; "
+            "inspect logs/uves_obs_scired_bootstrap.log and the uploaded debug products"
+        )
+    weight_entries = []
+    for weight_path in weight_paths:
+        chip_id = weight_path.stem.removeprefix("weights_").upper()
+        if not chip_id or not chip_id.replace("_", "").isalnum():
+            raise RuntimeError(f"Cannot infer UVES chip ID from weight map: {weight_path.name}")
+        weight_entries.append((weight_path, f"WEIGHTS_{chip_id}"))
+        emit(f"SCIENCE_WEIGHT_MAP WEIGHTS_{chip_id} {weight_path}")
+
+    weighted_wavecal_entries = wavecal_entries + weight_entries
+    weighted_wavecal = run_recipe(
+        esorex,
+        "uves_cal_wavecal",
+        weighted_wavecal_entries,
+        recipe_args=["--uves_cal_wavecal.extract.method=weighted"],
+        output_label="uves_cal_wavecal_weighted",
+    )
+    weighted_line_tables = product_entries(weighted_wavecal, "LINE_TABLE_")
+    if not weighted_line_tables:
+        raise RuntimeError("Weighted uves_cal_wavecal completed without LINE_TABLE products")
+    weighted_line_metrics = extract_line_metrics(
+        weighted_line_tables,
+        "UVES.2011-11-04T12:33:55.276",
+        qc1,
+        output_name="weighted_reconstructed_line_widths",
     )
 
     report = {
         "status": "success",
         "pipeline": "ESO UVES pipeline 6.6.1",
         "science_parent": SCIENCE_PARENT,
+        "science_frame_category": "SCIENCE_RED",
         "arc_used": "UVES.2011-11-04T12:33:55.276",
         "format_check_arc_used": "UVES.2011-11-04T12:23:36.173",
         "same_night_calibrations": {
@@ -565,16 +643,24 @@ def main() -> int:
                             for path, tag in order_tables],
             "master_flat": [{"category": tag, "path": str(path.relative_to(ROOT))}
                             for path, tag in flat_products],
-            "line_table": [{"category": tag, "path": str(path.relative_to(ROOT))}
-                           for path, tag in line_tables],
+            "bootstrap_line_table": [{"category": tag, "path": str(path.relative_to(ROOT))}
+                                     for path, tag in bootstrap_line_tables],
+            "science_reduction": [{"category": p["category"], "path": str(p["path"].relative_to(ROOT))}
+                                  for p in science_products],
+            "science_weight_maps": [{"category": tag, "path": str(path.relative_to(ROOT))}
+                                    for path, tag in weight_entries],
+            "weighted_line_table": [{"category": tag, "path": str(path.relative_to(ROOT))}
+                                    for path, tag in weighted_line_tables],
         },
-        "line_metrics": line_metrics,
+        "bootstrap_line_metrics": bootstrap_line_metrics,
+        "weighted_line_metrics": weighted_line_metrics,
+        "line_metrics": weighted_line_metrics,
         "limits": [
-            "This reproduces one raw red-arm calibration chain from provenance-associated frames; it does not reproduce the entire historical ESO reduction environment.",
-            "The wavelength-calibration arc is matched to QC1 by exact normalized arcfile and expected chip; the format-check frame is not represented in uves_wave and is retained only through the provenance association.",
-            "A reconstructed raw-arc LINE_TABLE is not byte-identical proof of the original processed calibration used for the SQUAD Phase-3 product.",
-            "This first pass uses the standard pipeline extraction setting; object-weighted re-calibration requires a separate science-reduction/weights iteration.",
-            "The final effective SQUAD coadd LSF may differ due to slit illumination, seeing, extraction, resampling and coaddition.",
+            "This reconstructs one raw red-arm calibration chain from provenance-associated frames; it does not reproduce the entire historical ESO reduction environment.",
+            "The wavelength-calibration arc is joined to QC1 by exact normalized arcfile and expected chip; the format-check frame is retained through the provenance association.",
+            "The first LINE_TABLE is a bootstrap table. The reported weighted LINE_TABLE uses pixel weights generated from one contributing raw science exposure, following the ESO UVES 6.6.1 object-weighted procedure.",
+            "This single-exposure reconstruction does not reproduce the complete historical reduction environment or prove byte identity with the processed calibration applied to the SQUAD Phase-3 product.",
+            "The final effective SQUAD coadd LSF may still differ because of multiple-exposure combination, slit illumination, seeing, extraction, wavelength resampling and coaddition history.",
         ],
     }
     (REPORTS / "wavecal_reconstruction_summary.json").write_text(
@@ -582,10 +668,13 @@ def main() -> int:
     )
     emit("UVES_WAVECAL_POC_SUMMARY=" + json.dumps({
         "status": report["status"],
-        "line_table_products": len(line_tables),
-        "accepted_line_measurements": line_metrics["accepted_line_measurements"],
-        "window_summaries": line_metrics["window_summaries"],
-        "qc1_cross_check": line_metrics["qc1_arc_cross_check"],
+        "bootstrap_line_table_products": len(bootstrap_line_tables),
+        "bootstrap_accepted_line_measurements": bootstrap_line_metrics["accepted_line_measurements"],
+        "science_weight_map_count": len(weight_entries),
+        "weighted_line_table_products": len(weighted_line_tables),
+        "weighted_accepted_line_measurements": weighted_line_metrics["accepted_line_measurements"],
+        "weighted_window_summaries": weighted_line_metrics["window_summaries"],
+        "qc1_cross_check": weighted_line_metrics["qc1_arc_cross_check"],
     }))
     return 0
 
