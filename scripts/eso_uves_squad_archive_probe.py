@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""Probe SQUAD DR1 ancillary reductions and ESO UVES IDP 2-D products for LSF evidence.
+
+This does not change or claim the final SQUAD coadd LSF. It inventories released
+intermediate CPL products, per-exposure UPL metadata, and IDP extracted 2-D
+spectra, looking for retained LINE_TABLE / ThAr width diagnostics.
+"""
+from __future__ import annotations
+
+import csv
+import gzip
+import json
+import os
+import re
+import shutil
+import tarfile
+import time
+import urllib.request
+from pathlib import Path
+
+from astropy.io import fits
+
+ROOT = Path.cwd()
+OUT = ROOT / "squad_archive_probe"
+DOWNLOADS = OUT / "downloads"
+EXTRACT = OUT / "reduction_extract"
+REPORTS = OUT / "reports"
+for directory in (DOWNLOADS, EXTRACT, REPORTS):
+    directory.mkdir(parents=True, exist_ok=True)
+
+HEADERS = {"User-Agent": "UVES-SQUAD-LSF-archive-probe/1.0"}
+
+SOURCES = {
+    "squad_reduction_tar": (
+        "https://www.astronomy.swin.edu.au/~mmurphy/data/"
+        "UVES_SQUAD_DR1/Reductions/J003023-181956_Reduction.tar.gz"
+    ),
+    "squad_final_tar": (
+        "https://www.astronomy.swin.edu.au/~mmurphy/data/"
+        "UVES_SQUAD_DR1/Final_Spectra/J003023-181956_Final_Spectrum.tar.gz"
+    ),
+    "idp_red_lower_2d": "https://dataportal.eso.org/dataPortal/file/ADP.2021-10-11T15:28:14.045",
+    "idp_red_upper_2d": "https://dataportal.eso.org/dataPortal/file/ADP.2021-10-11T15:28:14.046",
+}
+
+TOKENS = (
+    "line_table", "linetable", "wpol", "thar", "arc", "wave", "weight",
+    "fxb", "errfxb", "sof", "upl", "uves_headsort", "uves_popler",
+    "order_table", "master_bias", "master_flat",
+)
+
+
+def fetch(url: str, destination: Path, retries: int = 4) -> dict:
+    last = None
+    for attempt in range(retries):
+        try:
+            request = urllib.request.Request(url, headers=HEADERS)
+            with urllib.request.urlopen(request, timeout=240) as response:
+                payload = response.read()
+                content_type = response.headers.get("Content-Type", "")
+                final_url = response.geturl()
+            if len(payload) < 64:
+                raise RuntimeError(f"Downloaded response is suspiciously short ({len(payload)} bytes)")
+            destination.write_bytes(payload)
+            return {
+                "url": url, "final_url": final_url, "content_type": content_type,
+                "size_bytes": len(payload), "saved_as": str(destination.relative_to(ROOT)),
+                "prefix_hex": payload[:16].hex(),
+            }
+        except Exception as exc:
+            last = repr(exc)
+            time.sleep(2 * (attempt + 1))
+    raise RuntimeError(f"Failed to download {url}: {last}")
+
+
+def safe_extract_name(name: str) -> Path | None:
+    name = name.replace("\\", "/")
+    p = Path(name)
+    if p.is_absolute() or ".." in p.parts:
+        return None
+    return EXTRACT / p
+
+
+def fits_path_openable(path: Path):
+    """Return FITS HDU summary or an explicit parse error, including gzipped members."""
+    open_path = path
+    temp = None
+    try:
+        if path.suffix.lower() in {".gz", ".fz"}:
+            open_path = path
+        elif path.suffix.lower() == ".z":
+            raw = path.read_bytes()
+            if raw[:2] == b"\\x1f\\x8b":
+                import tempfile
+                fd, tmp = tempfile.mkstemp(suffix=".fits")
+                os.close(fd)
+                temp = Path(tmp)
+                temp.write_bytes(gzip.decompress(raw))
+                open_path = temp
+            else:
+                return {"path": str(path.relative_to(ROOT)), "error": "compressed .Z stream is not gzip"}
+        with fits.open(open_path, memmap=False, ignore_missing_end=True) as hdul:
+            hdu_rows = []
+            all_columns = set()
+            categories = []
+            for i, hdu in enumerate(hdul):
+                header = hdu.header
+                category = (
+                    header.get("HIERARCH ESO PRO CATG")
+                    or header.get("PRO.CATG")
+                    or header.get("HIERARCH ESO PRO CATG1")
+                    or ""
+                )
+                if category:
+                    categories.append(str(category))
+                names = list(getattr(hdu.data, "names", []) or [])
+                all_columns.update(str(x).upper() for x in names)
+                wanted_header = {}
+                for key in (
+                    "INSTRUME", "DATE-OBS", "MJD-OBS", "ARCFILE", "ORIGFILE",
+                    "HIERARCH ESO DPR CATG", "HIERARCH ESO DPR TYPE",
+                    "HIERARCH ESO INS MODE", "HIERARCH ESO INS GRAT1 ENC",
+                    "HIERARCH ESO INS GRAT2 ENC", "HIERARCH ESO INS SLIT1 NAME",
+                    "HIERARCH ESO DET WIN1 BINX", "HIERARCH ESO DET WIN1 BINY",
+                    "HIERARCH ESO PRO CATG", "HIERARCH ESO PRO REC1 RAW1 NAME",
+                    "HIERARCH ESO QC RESOL",
+                ):
+                    value = header.get(key)
+                    if value is not None:
+                        wanted_header[key] = str(value)
+                hdu_rows.append({
+                    "index": i, "extname": str(header.get("EXTNAME", hdu.name)),
+                    "naxis": int(header.get("NAXIS", 0) or 0),
+                    "rows": len(hdu.data) if hdu.data is not None and hasattr(hdu.data, "__len__") else None,
+                    "columns": names,
+                    "category": str(category) if category else "",
+                    "header": wanted_header,
+                })
+            return {
+                "path": str(path.relative_to(ROOT)),
+                "size_bytes": path.stat().st_size,
+                "categories": sorted(set(categories)),
+                "columns_union": sorted(all_columns),
+                "line_table_signature": {"WAVEC", "XWIDTH", "PIXEL"}.issubset(all_columns),
+                "has_line_selection": bool({"NLINSOL", "SELECT"} & all_columns),
+                "hdus": hdu_rows,
+            }
+    except Exception as exc:
+        return {"path": str(path.relative_to(ROOT)), "size_bytes": path.stat().st_size, "error": repr(exc)}
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
+def main():
+    downloads = {}
+    for key, url in SOURCES.items():
+        dest = DOWNLOADS / (key + (".tar.gz" if key.endswith("_tar") else ".fits"))
+        downloads[key] = fetch(url, dest)
+
+    reduction_tar = DOWNLOADS / "squad_reduction_tar.tar.gz"
+    final_tar = DOWNLOADS / "squad_final_tar.tar.gz"
+    manifests = {}
+    extracted = []
+    for key, archive_path in (("reduction", reduction_tar), ("final_spectrum", final_tar)):
+        with tarfile.open(archive_path, "r:gz") as archive:
+            members = archive.getmembers()
+            rows = []
+            for member in members:
+                name = member.name
+                lower = name.lower()
+                is_fits = lower.endswith((".fits", ".fit", ".fits.gz", ".fits.fz", ".fits.z"))
+                is_text = lower.endswith((".upl", ".sof", ".txt", ".log", ".dat", ".csh", ".sh", ".cfg"))
+                rows.append({
+                    "name": name, "size_bytes": member.size, "type": "dir" if member.isdir() else "file",
+                    "fits_candidate": is_fits,
+                    "text_candidate": is_text,
+                    "keyword_candidate": any(token in lower for token in TOKENS),
+                })
+                # Extract all FITS-like files plus all small pipeline metadata/scripts.
+                if not member.isfile() or not (is_fits or (is_text and member.size <= 5_000_000)):
+                    continue
+                target = safe_extract_name(f"{key}/{name}")
+                if target is None:
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                source = archive.extractfile(member)
+                if source is None:
+                    continue
+                with source, target.open("wb") as output:
+                    shutil.copyfileobj(source, output)
+                extracted.append({
+                    "archive": key, "member": name, "size_bytes": member.size,
+                    "path": str(target.relative_to(ROOT)), "fits_candidate": is_fits,
+                    "keyword_candidate": any(token in lower for token in TOKENS),
+                })
+            manifests[key] = {
+                "archive": str(archive_path.relative_to(ROOT)),
+                "members_total": len(members),
+                "fits_like_files": sum(row["fits_candidate"] for row in rows),
+                "text_metadata_files": sum(row["text_candidate"] for row in rows),
+                "keyword_candidates": sum(row["keyword_candidate"] for row in rows),
+                "manifest": rows,
+            }
+
+    fits_files = []
+    for row in extracted:
+        if row["fits_candidate"]:
+            path = ROOT / row["path"]
+            result = fits_path_openable(path)
+            result["source_archive"] = row["archive"]
+            result["archive_member"] = row["member"]
+            fits_files.append(result)
+
+    idp_files = []
+    for key in ("idp_red_lower_2d", "idp_red_upper_2d"):
+        path = DOWNLOADS / (key + ".fits")
+        idp_files.append({"key": key, **fits_path_openable(path)})
+
+    # Find and copy only the most useful line-table/profile candidates into a compact artifact folder.
+    candidate_paths = set()
+    for result in fits_files:
+        cols = set(result.get("columns_union", []))
+        cats = " ".join(result.get("categories", [])).upper()
+        path = result.get("path")
+        if path and (
+            result.get("line_table_signature")
+            or "LINE_TABLE" in cats
+            or ({"WAVEC", "XWIDTH", "PIXEL"} <= cols)
+            or any(token in path.lower() for token in ("wpol", "weights_", "fxb_"))
+        ):
+            candidate_paths.add(path)
+    compact = OUT / "selected_products"
+    compact.mkdir(parents=True, exist_ok=True)
+    copied = []
+    for rel in sorted(candidate_paths):
+        source = ROOT / rel
+        name = re.sub(r"[^A-Za-z0-9_.-]+", "_", rel.replace("/", "__"))
+        target = compact / name
+        shutil.copy2(source, target)
+        copied.append({"source": rel, "artifact_path": str(target.relative_to(ROOT)), "size_bytes": target.stat().st_size})
+
+    # Preserve text instructions and the UPL file names/brief metadata. Avoid duplicating the entire tar archive.
+    text_members = [row for row in extracted if not row["fits_candidate"]]
+    metadata_text = []
+    for row in text_members:
+        path = ROOT / row["path"]
+        lower = row["member"].lower()
+        if lower.endswith((".upl", ".sof", ".txt", ".log")):
+            try:
+                content = path.read_text(encoding="utf-8", errors="replace")
+            except Exception:
+                continue
+            metadata_text.append({
+                "archive": row["archive"], "member": row["member"],
+                "size_bytes": row["size_bytes"], "content": content[:2_000_000],
+            })
+
+    summary = {
+        "status": "complete",
+        "goal": "Find retained line-table and exposure-level LSF evidence in SQUAD ancillary reductions and ESO UVES IDP 2-D products.",
+        "science_parent": "UVES.2011-11-04T00:36:20.079",
+        "squad_product": "ADP.2019-03-12T05:26:43.868",
+        "idp_product": "ADP.2021-10-11T15:28:14.044",
+        "downloads": downloads,
+        "archive_summaries": manifests,
+        "extracted_file_count": len(extracted),
+        "fits_inventory_count": len(fits_files),
+        "line_table_candidates": [
+            row for row in fits_files if row.get("line_table_signature") or "LINE_TABLE" in " ".join(row.get("categories", [])).upper()
+        ],
+        "weighted_extraction_file_candidates": [
+            row for row in fits_files if any(t in row.get("path", "").lower() for t in ("weights_", "fxb_", "errfxb", "wpol"))
+        ],
+        "fits_inventory": fits_files,
+        "idp_2d_products": idp_files,
+        "metadata_text_files": metadata_text,
+        "selected_products": copied,
+        "scientific_limits": [
+            "An archived ThAr LINE_TABLE is a calibration-line diagnostic, not automatically the effective coadded SQUAD LSF.",
+            "A product's exact category, raw parent, arm, chip, binning, slit and reduction settings must remain attached to every line-width sample.",
+            "UVES_popler's per-exposure resolution model combines ThAr line widths, slit projection and seeing; the combined SQUAD response still requires validation against actual contributing exposures and coaddition.",
+        ],
+    }
+    (REPORTS / "squad_archive_probe_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    with (REPORTS / "squad_archive_manifest.csv").open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=[
+            "archive", "member", "size_bytes", "path", "fits_candidate", "keyword_candidate"
+        ])
+        writer.writeheader()
+        writer.writerows(extracted)
+    print(json.dumps({
+        "status": summary["status"],
+        "downloads": downloads,
+        "archive_summaries": {
+            key: {k: v for k, v in value.items() if k != "manifest"}
+            for key, value in manifests.items()
+        },
+        "line_table_candidates": summary["line_table_candidates"],
+        "weighted_extraction_file_candidates": summary["weighted_extraction_file_candidates"],
+        "idp_2d_products": idp_files,
+        "selected_products": copied,
+    }, indent=2), flush=True)
+
+
+if __name__ == "__main__":
+    main()
