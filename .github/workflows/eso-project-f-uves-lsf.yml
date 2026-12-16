@@ -196,6 +196,35 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  squad-line-table-analysis:
+    if: contains(github.event.head_commit.message, '[run-squad-line-analysis]')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FITS analysis dependencies
+        run: python -m pip install --no-cache-dir "numpy<2" astropy
+      - name: Download verified SQUAD archive inspection artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: eso-uves-squad-archive-probe
+          run-id: 49846198492
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .
+      - name: Extract archived exposure-linked line widths and WIN2 LSF diagnostics
+        run: python scripts/eso_uves_squad_line_table_analysis.py
+      - name: Upload wavelength-resolved line measurements and target summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eso-uves-original-line-table-analysis
+          path: squad_archive_probe/lsf_analysis/
+          retention-days: 14
+          if-no-files-found: error
+
   headsort-selection-audit:
     if: contains(github.event.head_commit.message, '[run-headsort-audit]')
     runs-on: ubuntu-22.04
