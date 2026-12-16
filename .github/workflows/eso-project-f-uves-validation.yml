@@ -13,67 +13,147 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  discover:
-    name: Locate public UVES Phase 3 spectrum
+  inspect:
+    name: Download and inspect public UVES spectra
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
-      - name: Query ESO TAP for SQUAD target J003023-181956
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Query ESO TAP and inspect the two spectral segments
         shell: bash
         run: |
           set -euo pipefail
+          python -m pip install --no-cache-dir astropy numpy
           python - <<'PY'
-          import csv, io, json, os, urllib.parse, urllib.request
+          import csv, json, os, pathlib, urllib.parse, urllib.request
+          import numpy as np
+          from astropy.io import fits
+          from astropy.table import Table
 
-          query = "SELECT TOP 5 * FROM ivoa.ObsCore"
-          fields = {
-              "REQUEST": "doQuery",
-              "LANG": "ADQL",
-              "FORMAT": "text",
-              "MAXREC": "50",
-              "QUERY": " ".join(query.split()),
+          PRODUCTS = {
+              "CIV": "ADP.2020-07-20T14:32:22.969",   # 4727--6835 A segment
+              "MgII": "ADP.2020-08-04T11:13:31.219", # 6650--10426 A segment
           }
-          body = urllib.parse.urlencode(fields).encode()
-          req = urllib.request.Request(
-              "https://archive.eso.org/tap_obs/sync",
-              data=body,
-              headers={"Content-Type": "application/x-www-form-urlencoded",
-                       "User-Agent": "ESO-Project-F-reproducible-research/1.0"},
-              method="POST",
-          )
-          try:
+          OUT = pathlib.Path("uves_products")
+          OUT.mkdir(exist_ok=True)
+
+          def tap(query, maxrec=20):
+              params = urllib.parse.urlencode({
+                  "REQUEST": "doQuery",
+                  "LANG": "ADQL",
+                  "FORMAT": "json",
+                  "MAXREC": str(maxrec),
+                  "QUERY": query,
+              })
+              url = "https://archive.eso.org/tap_obs/sync?" + params
+              req = urllib.request.Request(url, headers={
+                  "User-Agent": "ESO-Project-F-reproducible-research/1.0"
+              })
               with urllib.request.urlopen(req, timeout=90) as response:
-                  payload = response.read().decode("utf-8", "replace")
-                  print("HTTP_STATUS=" + str(response.status))
-          except urllib.error.HTTPError as exc:
-              print("ESO_TAP_HTTP_ERROR=" + str(exc.code))
-              print(exc.read().decode("utf-8", "replace")[:10000])
-              raise
-          print("ESO_TAP_RESPONSE_BEGIN")
-          print(payload[:30000])
-          print("ESO_TAP_RESPONSE_END")
-          if payload.lstrip().startswith("<"):
-              raise SystemExit("ESO TAP returned XML/error instead of CSV")
-          rows = list(csv.DictReader(io.StringIO(payload)))
-          print("RESULT_COUNT=" + str(len(rows)))
-          if not rows:
-              print("No exact coordinate matches; search can be broadened to target names.")
-              raise SystemExit(2)
-          with open("squad_candidates.json", "w") as f:
-              json.dump(rows, f, indent=2)
+                  return json.loads(response.read().decode("utf-8"))
+
+          def table_for(query):
+              obj = tap(query)
+              names = [c["name"] for c in obj["metadata"]]
+              return [dict(zip(names, row)) for row in obj["data"]]
+
+          reports = []
+          for absorber, product_id in PRODUCTS.items():
+              query = (
+                  "SELECT archive_id,original_filename,eso_category,access_url,access_estsize "
+                  "FROM phase3v2.product_files "
+                  f"WHERE product_id='{product_id}'"
+              )
+              files = table_for(query)
+              science = [f for f in files if str(f.get("eso_category","")).startswith("SCIENCE.")]
+              if len(science) != 1:
+                  raise RuntimeError(f"Expected one science file for {product_id}, got {files}")
+              item = science[0]
+              url = item["access_url"]
+              filename = OUT / f"{absorber}.fits"
+              req = urllib.request.Request(url, headers={
+                  "User-Agent": "ESO-Project-F-reproducible-research/1.0"
+              })
+              with urllib.request.urlopen(req, timeout=120) as response, open(filename, "wb") as dest:
+                  while True:
+                      block = response.read(1024 * 1024)
+                      if not block:
+                          break
+                      dest.write(block)
+
+              report = {
+                  "absorber_window": absorber,
+                  "product_id": product_id,
+                  "source_filename": item.get("original_filename"),
+                  "category": item.get("eso_category"),
+                  "download_url": url,
+                  "download_bytes": filename.stat().st_size,
+                  "hdus": [],
+              }
+
+              with fits.open(filename, memmap=True) as hdus:
+                  for index, hdu in enumerate(hdus):
+                      info = {
+                          "index": index,
+                          "name": hdu.name,
+                          "type": type(hdu).__name__,
+                          "shape": getattr(getattr(hdu, "data", None), "shape", None),
+                          "header_keys": {k: hdu.header.get(k) for k in (
+                              "OBJECT","INSTRUME","DATE-OBS","MJD-OBS","EXPTIME",
+                              "CRVAL1","CDELT1","CD1_1","CTYPE1","DC-FLAG","BUNIT"
+                          ) if k in hdu.header},
+                      }
+                      if isinstance(hdu, (fits.BinTableHDU, fits.TableHDU)) and hdu.data is not None:
+                          info["columns"] = list(hdu.columns.names)
+                          info["column_units"] = {c.name: c.unit for c in hdu.columns}
+                          for col in hdu.columns.names:
+                              arr = np.asarray(hdu.data[col])
+                              if arr.size and np.issubdtype(arr.dtype, np.number):
+                                  finite = arr[np.isfinite(arr)]
+                                  if finite.size:
+                                      info.setdefault("numeric_summary", {})[col] = {
+                                          "shape": list(arr.shape),
+                                          "finite_count": int(finite.size),
+                                          "min": float(np.nanpercentile(finite, 0)),
+                                          "median": float(np.nanmedian(finite)),
+                                          "max": float(np.nanpercentile(finite, 100)),
+                                      }
+                      elif getattr(hdu, "data", None) is not None:
+                          arr = np.asarray(hdu.data)
+                          if arr.size and np.issubdtype(arr.dtype, np.number):
+                              finite = arr[np.isfinite(arr)]
+                              if finite.size:
+                                  info["numeric_summary"] = {
+                                      "min": float(np.nanpercentile(finite, 0)),
+                                      "median": float(np.nanmedian(finite)),
+                                      "max": float(np.nanpercentile(finite, 100)),
+                                  }
+                      report["hdus"].append(info)
+              reports.append(report)
+              print("UVES_PRODUCT_REPORT=" + json.dumps(report, allow_nan=False))
+          with open("uves_inspection.json", "w") as f:
+              json.dump(reports, f, indent=2)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-              f.write("# ESO UVES Phase 3 lookup\n\n")
-              f.write(f"Found {len(rows)} public UVES product candidates near J003023-181956.\n\n")
-              for row in rows:
-                  f.write(f"- **{row.get('target_name')}** | {row.get('collection')} | "
-                          f"R={row.get('s_resolution')} | {row.get('em_min')}–{row.get('em_max')} m | "
-                          f"[product]({row.get('access_url')})\n")
+              f.write("# UVES Phase 3 spectrum inspection\n\n")
+              for r in reports:
+                  f.write(f"## {r['absorber']} segment\n")
+                  f.write(f"- Product: `{r['product_id']}`\n")
+                  f.write(f"- Source file: `{r['source_filename']}`\n")
+                  f.write(f"- Download: {r['download_bytes']:,} bytes\n")
+                  f.write(f"- FITS HDUs/columns and data statistics are in `uves_inspection.json`.\n\n")
           PY
-      - name: Save lookup results
+
+      - name: Upload UVES inspection and source files
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: eso-project-f-uves-lookup
-          path: squad_candidates.json
+          name: eso-project-f-uves-inspection
+          path: |
+            uves_products/
+            uves_inspection.json
           if-no-files-found: warn
           retention-days: 7
