@@ -77,7 +77,7 @@ jobs:
       - name: Install system build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential curl gzip tar libfftw3-dev liblapack-dev libblas-dev libreadline-dev libncurses-dev
+          sudo apt-get install -y build-essential curl gzip tar expect libfftw3-dev liblapack-dev libblas-dev libreadline-dev libncurses-dev
       - name: Download verified provenance inventory artifact
         uses: actions/download-artifact@v4
         with:
@@ -109,9 +109,29 @@ jobs:
           tar -xzf /tmp/uves-kit-6.6.1-3.tar.gz -C /tmp/uves-kit
           KIT_DIR="/tmp/uves-kit/$(dirname "$INSTALL_SCRIPT_REL")"
           test -x "$KIT_DIR/install_pipeline"
-          printf '%s\n' "$HOME/eso-uves/pipeline" "$HOME/eso-uves/calibrations" \
-            | (cd "$KIT_DIR" && ./install_pipeline) \
-            2>&1 | tee "$GITHUB_WORKSPACE/uves_poc/logs/install_pipeline.log"
+          (cd "$KIT_DIR" && expect <<'EXPECT'
+          set timeout -1
+          log_user 1
+          spawn -noecho ./install_pipeline
+          expect {
+            -re {(?i)prefix path.*} {
+              send "$env(HOME)/eso-uves/pipeline\r"
+              exp_continue
+            }
+            -re {(?i)calibration.*(path|director).*} {
+              send "$env(HOME)/eso-uves/calibrations\r"
+              exp_continue
+            }
+            -re {(?i)does not exist, create \? \[Y/n\]} {
+              send "Y\r"
+              exp_continue
+            }
+            eof
+          }
+          set wait_result [wait]
+          exit [lindex $wait_result 3]
+          EXPECT
+          ) 2>&1 | tee "$GITHUB_WORKSPACE/uves_poc/logs/install_pipeline.log"
           test -x "$HOME/eso-uves/pipeline/bin/esorex"
           echo "PATH=$HOME/eso-uves/pipeline/bin:$PATH" >> "$GITHUB_ENV"
           echo "CPLDIR=$HOME/eso-uves/pipeline" >> "$GITHUB_ENV"
