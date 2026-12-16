@@ -49,13 +49,17 @@ jobs:
           path: .
       - name: Retrieve QC1 records for SQUAD provenance dates
         run: python scripts/eso_uves_qc1_date_match.py
-      - name: Match associated arc timestamps to same-date QC1 rows
-        run: python scripts/eso_uves_qc1_arc_timestamp_match.py
-      - name: Upload date-matched QC1 diagnostics
+      - name: Retrieve QC1 rows for associated raw arc dates
+        run: python scripts/eso_uves_qc1_arc_date_match.py
+      - name: Match raw arc IDs to QC1 MJD timestamps and detector chips
+        run: python scripts/eso_uves_arc_qc1_timestamp_match.py
+      - name: Upload date-matched and timestamp-matched QC1 diagnostics
         uses: actions/upload-artifact@v4
         with:
           name: eso-uves-qc1-date-matched-diagnostics
           path: |
             qc1_data/
             qc1_results/
+            qc1_arc_results/
+            uves_lsf_results/
           retention-days: 14
