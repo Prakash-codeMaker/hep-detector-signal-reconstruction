@@ -31,14 +31,11 @@ for directory in (DOWNLOADS, EXTRACT, REPORTS):
 HEADERS = {"User-Agent": "UVES-SQUAD-LSF-archive-probe/1.0"}
 
 SOURCES = {
-    "squad_reduction_tar": (
-        "https://www.astronomy.swin.edu.au/~mmurphy/data/"
-        "UVES_SQUAD_DR1/Reductions/J003023-181956_Reduction.tar.gz"
-    ),
-    "squad_final_tar": (
-        "https://www.astronomy.swin.edu.au/~mmurphy/data/"
-        "UVES_SQUAD_DR1/Final_Spectra/J003023-181956_Final_Spectrum.tar.gz"
-    ),
+    # Official ESO Phase-3 ancillary archive for the SQUAD DR1 J003023-181956
+    # product. TAP phase3v2.product_files identifies this as ASSON2.
+    "squad_reduction_tar": "https://dataportal.eso.org/dataPortal/file/ADP.2019-03-12T05:26:43.870",
+    # Exact red-lower and red-upper two-dimensional products for the science
+    # exposure UVES.2011-11-04T00:36:20.079, verified from the same ESO TAP table.
     "idp_red_lower_2d": "https://dataportal.eso.org/dataPortal/file/ADP.2021-10-11T15:28:14.045",
     "idp_red_upper_2d": "https://dataportal.eso.org/dataPortal/file/ADP.2021-10-11T15:28:14.046",
 }
@@ -50,26 +47,44 @@ TOKENS = (
 )
 
 
-def fetch(url: str, destination: Path, retries: int = 4) -> dict:
+def fetch(url: str, destination: Path, retries: int = 5) -> dict:
     last = None
     for attempt in range(retries):
         try:
-            request = urllib.request.Request(url, headers=HEADERS)
-            with urllib.request.urlopen(request, timeout=240) as response:
-                payload = response.read()
+            request = urllib.request.Request(
+                url,
+                headers={**HEADERS, "Accept": "application/octet-stream, */*"},
+            )
+            with urllib.request.urlopen(request, timeout=300) as response:
                 content_type = response.headers.get("Content-Type", "")
                 final_url = response.geturl()
-            if len(payload) < 64:
-                raise RuntimeError(f"Downloaded response is suspiciously short ({len(payload)} bytes)")
-            destination.write_bytes(payload)
+                prefix = response.read(64)
+                if len(prefix) < 64:
+                    raise RuntimeError(
+                        f"Downloaded response is suspiciously short ({len(prefix)} bytes); "
+                        f"content-type={content_type}"
+                    )
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with destination.open("wb") as output:
+                    output.write(prefix)
+                    shutil.copyfileobj(response, output, length=1024 * 1024)
+            size_bytes = destination.stat().st_size
+            # Detect an HTML error page returned with HTTP 200 before treating it as an archive/FITS file.
+            first = destination.open("rb").read(16)
+            if first.lstrip().lower().startswith((b"<!doctype", b"<html")):
+                raise RuntimeError(
+                    f"Archive endpoint returned HTML instead of a data file "
+                    f"(content-type={content_type}, prefix={first!r})"
+                )
             return {
                 "url": url, "final_url": final_url, "content_type": content_type,
-                "size_bytes": len(payload), "saved_as": str(destination.relative_to(ROOT)),
-                "prefix_hex": payload[:16].hex(),
+                "size_bytes": size_bytes, "saved_as": str(destination.relative_to(ROOT)),
+                "prefix_hex": first.hex(),
             }
         except Exception as exc:
             last = repr(exc)
-            time.sleep(2 * (attempt + 1))
+            destination.unlink(missing_ok=True)
+            time.sleep(3 * (attempt + 1))
     raise RuntimeError(f"Failed to download {url}: {last}")
 
 
@@ -159,10 +174,12 @@ def main():
         downloads[key] = fetch(url, dest)
 
     reduction_tar = DOWNLOADS / "squad_reduction_tar.tar.gz"
-    final_tar = DOWNLOADS / "squad_final_tar.tar.gz"
     manifests = {}
     extracted = []
-    for key, archive_path in (("reduction", reduction_tar), ("final_spectrum", final_tar)):
+    # The reduction bundle is the authoritative ASSON2 ancillary archive and
+    # already contains the original CPL products plus the raw-input manifests.
+    # The final-spectrum bundle is omitted because it does not add the original
+    # per-exposure reduction products needed for the LSF audit.
         with tarfile.open(archive_path, "r:gz") as archive:
             members = archive.getmembers()
             rows = []
@@ -258,10 +275,13 @@ def main():
 
     summary = {
         "status": "complete",
-        "goal": "Find retained line-table and exposure-level LSF evidence in SQUAD ancillary reductions and ESO UVES IDP 2-D products.",
+        "goal": "Inspect the official ESO SQUAD ASSON2 reduction archive and exact science-exposure REDL/REDU IDP 2-D products for retained LINE_TABLE, weights, ThAr, UPL, and reduction-script evidence.",
         "science_parent": "UVES.2011-11-04T00:36:20.079",
         "squad_product": "ADP.2019-03-12T05:26:43.868",
-        "idp_product": "ADP.2021-10-11T15:28:14.044",
+        "squad_reduction_ancillary_file": "ADP.2019-03-12T05:26:43.870",
+        "idp_2d_parent_product": "ADP.2021-10-11T15:28:14.044",
+        "idp_red_lower_file": "ADP.2021-10-11T15:28:14.045",
+        "idp_red_upper_file": "ADP.2021-10-11T15:28:14.046",
         "downloads": downloads,
         "archive_summaries": manifests,
         "extracted_file_count": len(extracted),
