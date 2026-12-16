@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   validate:
-    name: Combined high-SNR SQUAD spectrum: independent EW and qsoabsfind fits
+    name: "Combined high-SNR SQUAD spectrum: independent EW and qsoabsfind fits"
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
