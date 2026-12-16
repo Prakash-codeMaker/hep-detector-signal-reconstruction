@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install FITS reader
-        run: python -m pip install --no-cache-dir "numpy<2" astropy
+        run: python -m pip install --no-cache-dir "numpy<2" scipy astropy matplotlib
       - name: Download the exact ESO SQUAD products
         shell: bash
         run: |
@@ -29,12 +29,16 @@ jobs:
           tar -xzf uves_products/J003023-181956_Final_Spectrum.tar.gz -C uves_products J003023-181956/J003023-181956.fits
       - name: Independently compare Astropy-read arrays and equivalent widths
         run: python scripts/eso_astropy_flux_qa.py
+      - name: Run tied-component Voigt profile comparison
+        run: python scripts/eso_voigt_joint_fit.py
       - name: Upload QA evidence
         uses: actions/upload-artifact@v4
         with:
           name: eso-project-f-astropy-flux-provenance-qa
           path: |
             astropy_flux_qa.json
+            voigt_results/
+            provenance_qa.json
             uves_products/J003023-181956.fits
             uves_products/J003023-181956_Final_Spectrum.tar.gz
           retention-days: 7
