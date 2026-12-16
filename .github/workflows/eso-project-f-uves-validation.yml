@@ -13,147 +13,345 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  inspect:
-    name: Download and inspect public UVES spectra
+  validate:
+    name: Continuum-normalize and fit known SQUAD DLA redshift
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 14
     steps:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Query ESO TAP and inspect the two spectral segments
+      - name: Download, normalize, and validate UVES spectra
         shell: bash
         run: |
           set -euo pipefail
-          python -m pip install --no-cache-dir astropy numpy
+          python -m pip install --no-cache-dir "numpy<2" scipy astropy
+          git clone --depth 1 https://github.com/abhi0395/qsoabsfind.git qsoabsfind
+          cd qsoabsfind
+          git checkout 8ab2a95d0b357a90ed8d6157df38723c3e2962d9
+          python -m pip install --no-cache-dir .
+
+          cd ..
+          mkdir -p uves_products normalized_inputs results
+          cat > uves_constants.py <<'PY'
+          # High-resolution UVES validation configuration.
+          # Wavelengths are in Angstrom; logwave is measured from each input grid
+          # in the preparation step. The R anchors are nominal values taken from
+          # the SQUAD DR1 target catalogue for the corresponding UVES settings.
+          search_parameters = {
+              "ker_fwhm_pixels": [3, 4, 5, 6, 7, 8],
+              "pm_pixel": 200,
+              "coeff_sigma": 2.0,
+              "mult_resi": 1.0,
+              "d_pix": 1.0,
+              "sn_line1": 3.0,
+              "sn_line2": 2.0,
+              "use_covariance": False,
+              "logwave": True,
+              "lam_edge_sep": 10.0,
+              "conf_level": None,
+              "verbose": True,
+              "dv": 5000.0,
+              "start_rest_wave": None,
+              "end_rest_wave": None,
+              "nboot": None,
+              "continuum_error_frac": 0.05,
+              "res_wave_start": 4000.0,
+              "res_val_start": 55800.0,
+              "res_wave_end": 10400.0,
+              "res_val_end": 50600.0,
+              "res_is_R": True,
+              "statistics": "median",
+              "snr_cut": 3.0,
+          }
+          PY
+
           python - <<'PY'
-          import csv, json, os, pathlib, urllib.parse, urllib.request
+          import json, os, pathlib, urllib.parse, urllib.request
           import numpy as np
+          from scipy.ndimage import percentile_filter, gaussian_filter1d
           from astropy.io import fits
           from astropy.table import Table
 
           PRODUCTS = {
-              "CIV": "ADP.2020-07-20T14:32:22.969",   # 4727--6835 A segment
-              "MgII": "ADP.2020-08-04T11:13:31.219", # 6650--10426 A segment
+              # The two ESO Phase 3 UVES science products for HE-0027-1836.
+              "CIV": {
+                  "id": "ADP.2020-07-20T14:32:22.969",
+                  "R": 55800.0,
+                  "lines": [1548.20, 1550.77],
+              },
+              "MgII": {
+                  "id": "ADP.2020-08-04T11:13:31.219",
+                  "R": 50600.0,
+                  "lines": [2796.35, 2803.52],
+              },
           }
-          OUT = pathlib.Path("uves_products")
-          OUT.mkdir(exist_ok=True)
+          Z_QSO = 2.55
+          Z_DLA = 2.402
+          reports = []
 
           def tap(query, maxrec=20):
               params = urllib.parse.urlencode({
-                  "REQUEST": "doQuery",
-                  "LANG": "ADQL",
-                  "FORMAT": "json",
-                  "MAXREC": str(maxrec),
-                  "QUERY": query,
+                  "REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "json",
+                  "MAXREC": str(maxrec), "QUERY": query,
               })
-              url = "https://archive.eso.org/tap_obs/sync?" + params
-              req = urllib.request.Request(url, headers={
-                  "User-Agent": "ESO-Project-F-reproducible-research/1.0"
-              })
+              req = urllib.request.Request(
+                  "https://archive.eso.org/tap_obs/sync?" + params,
+                  headers={"User-Agent": "ESO-Project-F-reproducible-research/1.0"},
+              )
               with urllib.request.urlopen(req, timeout=90) as response:
                   return json.loads(response.read().decode("utf-8"))
 
-          def table_for(query):
-              obj = tap(query)
-              names = [c["name"] for c in obj["metadata"]]
-              return [dict(zip(names, row)) for row in obj["data"]]
-
-          reports = []
-          for absorber, product_id in PRODUCTS.items():
-              query = (
+          for absorber, cfg in PRODUCTS.items():
+              pid = cfg["id"]
+              q = (
                   "SELECT archive_id,original_filename,eso_category,access_url,access_estsize "
                   "FROM phase3v2.product_files "
-                  f"WHERE product_id='{product_id}'"
+                  f"WHERE product_id='{pid}'"
               )
-              files = table_for(query)
-              science = [f for f in files if str(f.get("eso_category","")).startswith("SCIENCE.")]
+              obj = tap(q)
+              names = [c["name"] for c in obj["metadata"]]
+              entries = [dict(zip(names, row)) for row in obj["data"]]
+              science = [x for x in entries if str(x["eso_category"]).startswith("SCIENCE.")]
               if len(science) != 1:
-                  raise RuntimeError(f"Expected one science file for {product_id}, got {files}")
+                  raise RuntimeError(f"Unexpected ESO science files for {pid}: {entries}")
               item = science[0]
-              url = item["access_url"]
-              filename = OUT / f"{absorber}.fits"
-              req = urllib.request.Request(url, headers={
+              raw_path = pathlib.Path("uves_products") / f"{absorber}_raw.fits"
+              req = urllib.request.Request(item["access_url"], headers={
                   "User-Agent": "ESO-Project-F-reproducible-research/1.0"
               })
-              with urllib.request.urlopen(req, timeout=120) as response, open(filename, "wb") as dest:
+              with urllib.request.urlopen(req, timeout=120) as response, open(raw_path, "wb") as out:
                   while True:
                       block = response.read(1024 * 1024)
                       if not block:
                           break
-                      dest.write(block)
+                      out.write(block)
 
-              report = {
-                  "absorber_window": absorber,
-                  "product_id": product_id,
-                  "source_filename": item.get("original_filename"),
-                  "category": item.get("eso_category"),
-                  "download_url": url,
-                  "download_bytes": filename.stat().st_size,
-                  "hdus": [],
-              }
-
-              with fits.open(filename, memmap=True) as hdus:
-                  for index, hdu in enumerate(hdus):
-                      info = {
-                          "index": index,
-                          "name": hdu.name,
-                          "type": type(hdu).__name__,
-                          "shape": getattr(getattr(hdu, "data", None), "shape", None),
-                          "header_keys": {k: hdu.header.get(k) for k in (
-                              "OBJECT","INSTRUME","DATE-OBS","MJD-OBS","EXPTIME",
-                              "CRVAL1","CDELT1","CD1_1","CTYPE1","DC-FLAG","BUNIT"
-                          ) if k in hdu.header},
+              with fits.open(raw_path, memmap=True) as hdus:
+                  spec = hdus["SPECTRUM"].data
+                  wave = np.asarray(spec["WAVE"]).squeeze().astype(float)
+                  flux = np.asarray(spec["FLUX"]).squeeze().astype(float)
+                  error = np.asarray(spec["ERR"]).squeeze().astype(float)
+                  quality_columns = [
+                      c for c in ("QUAL", "QUAL_REDUCED") if c in spec.names
+                  ]
+                  valid = (
+                      np.isfinite(wave) & np.isfinite(flux) &
+                      np.isfinite(error) & (error > 0)
+                  )
+                  quality_counts = {}
+                  for col in quality_columns:
+                      qval = np.asarray(spec[col]).squeeze()
+                      unique, counts = np.unique(qval, return_counts=True)
+                      quality_counts[col] = {
+                          str(v): int(n) for v, n in zip(unique, counts)
                       }
-                      if isinstance(hdu, (fits.BinTableHDU, fits.TableHDU)) and hdu.data is not None:
-                          info["columns"] = list(hdu.columns.names)
-                          info["column_units"] = {c.name: c.unit for c in hdu.columns}
-                          for col in hdu.columns.names:
-                              arr = np.asarray(hdu.data[col])
-                              if arr.size and np.issubdtype(arr.dtype, np.number):
-                                  finite = arr[np.isfinite(arr)]
-                                  if finite.size:
-                                      info.setdefault("numeric_summary", {})[col] = {
-                                          "shape": list(arr.shape),
-                                          "finite_count": int(finite.size),
-                                          "min": float(np.nanpercentile(finite, 0)),
-                                          "median": float(np.nanmedian(finite)),
-                                          "max": float(np.nanpercentile(finite, 100)),
-                                      }
-                      elif getattr(hdu, "data", None) is not None:
-                          arr = np.asarray(hdu.data)
-                          if arr.size and np.issubdtype(arr.dtype, np.number):
-                              finite = arr[np.isfinite(arr)]
-                              if finite.size:
-                                  info["numeric_summary"] = {
-                                      "min": float(np.nanpercentile(finite, 0)),
-                                      "median": float(np.nanmedian(finite)),
-                                      "max": float(np.nanpercentile(finite, 100)),
-                                  }
-                      report["hdus"].append(info)
+                      # ESO quality value 0 is the clean/no-flag value in the
+                      # inspected product; keep flagged samples out of the fit.
+                      valid &= (qval == 0)
+
+              order = np.argsort(wave)
+              wave, flux, error, valid = (
+                  wave[order], flux[order], error[order], valid[order]
+              )
+              if valid.sum() < 1000:
+                  raise RuntimeError(f"Too few valid pixels in {absorber}: {valid.sum()}")
+
+              # Interpolate only to construct a smooth continuum estimator;
+              # restore invalid samples as NaN in the normalized science arrays.
+              pix = np.arange(wave.size)
+              flux_fill = np.interp(pix, pix[valid], flux[valid])
+              dw = float(np.nanmedian(np.diff(wave)))
+              dlog = float(np.nanstd(np.diff(np.log(wave))) /
+                           max(abs(np.nanmean(np.diff(np.log(wave)))), 1e-15))
+              dlin = float(np.nanstd(np.diff(wave)) /
+                           max(abs(np.nanmean(np.diff(wave))), 1e-15))
+              logwave = dlog < dlin
+
+              # Robust high-quantile envelope over approximately 50 Angstrom.
+              # This removes the blaze/continuum shape while being insensitive
+              # to narrow absorption features. Smooth the envelope over ~3 A.
+              window = max(101, int(round(50.0 / dw)))
+              if window % 2 == 0:
+                  window += 1
+              continuum = percentile_filter(
+                  flux_fill, percentile=80, size=window, mode="nearest"
+              )
+              continuum = gaussian_filter1d(
+                  continuum, sigma=max(3.0, 3.0 / dw), mode="nearest"
+              )
+              good_cont = np.isfinite(continuum) & (continuum > 0)
+              valid &= good_cont
+              normalized_flux = np.full_like(flux, np.nan, dtype=float)
+              normalized_error = np.full_like(error, np.nan, dtype=float)
+              normalized_flux[valid] = flux[valid] / continuum[valid]
+              normalized_error[valid] = error[valid] / continuum[valid]
+
+              input_path = pathlib.Path("normalized_inputs") / f"{absorber}.fits"
+              primary = fits.PrimaryHDU()
+              primary.header["OBJECT"] = "HE-0027-1836"
+              primary.header["INSTRUME"] = "UVES"
+              primary.header["ESO_PROD"] = pid
+              primary.header["Z_QSO"] = Z_QSO
+              primary.header["Z_DLA"] = Z_DLA
+              primary.header["NORMMETH"] = "P80_50A_GAUSS3A"
+              fits.HDUList([
+                  primary,
+                  fits.ImageHDU(data=normalized_flux[np.newaxis, :], name="FLUX"),
+                  fits.ImageHDU(data=normalized_error[np.newaxis, :], name="ERROR"),
+                  fits.ImageHDU(data=wave, name="WAVELENGTH"),
+                  fits.BinTableHDU(Table({
+                      "Z_QSO": [Z_QSO],
+                      "RA_QSO": [7.598667],
+                      "DEC_QSO": [-18.33222],
+                      "TARGET": ["HE-0027-1836"],
+                  }), name="METADATA"),
+              ]).writeto(input_path, overwrite=True)
+
+              known = pathlib.Path("normalized_inputs") / f"{absorber}_known_z.fits"
+              Table({"INDEX_SPEC": [0], "Z_ABS": [Z_DLA]}).write(
+                  known, format="fits", overwrite=True
+              )
+
+              line_centres = [x * (1 + Z_DLA) for x in cfg["lines"]]
+              local_stats = []
+              for centre in line_centres:
+                  m = valid & (np.abs(wave - centre) <= 15.0)
+                  local_stats.append({
+                      "observed_centre_A": float(centre),
+                      "pixels_within_15A": int(m.sum()),
+                      "normalized_flux_median": float(np.nanmedian(normalized_flux[m])),
+                      "normalized_flux_min": float(np.nanmin(normalized_flux[m])),
+                      "normalized_error_median": float(np.nanmedian(normalized_error[m])),
+                  })
+              report = {
+                  "absorber": absorber,
+                  "product_id": pid,
+                  "source_filename": item["original_filename"],
+                  "source_access_url": item["access_url"],
+                  "download_bytes": raw_path.stat().st_size,
+                  "z_qso_from_SQUAD_catalogue": Z_QSO,
+                  "known_DLA_z_from_SQUAD_catalogue": Z_DLA,
+                  "assumed_nominal_R": cfg["R"],
+                  "wavelength_range_A": [float(wave.min()), float(wave.max())],
+                  "pixel_spacing_median_A": dw,
+                  "logwave_grid_detected": bool(logwave),
+                  "valid_pixels": int(valid.sum()),
+                  "total_pixels": int(wave.size),
+                  "quality_flags": quality_counts,
+                  "continuum_method": "80th-percentile envelope over 50 A, Gaussian smoothing sigma 3 A",
+                  "continuum_normalized_spectrum": str(input_path),
+                  "known_redshift_file": str(known),
+                  "line_window_checks": local_stats,
+              }
               reports.append(report)
-              print("UVES_PRODUCT_REPORT=" + json.dumps(report, allow_nan=False))
-          with open("uves_inspection.json", "w") as f:
+              print("UVES_NORMALIZATION_REPORT=" + json.dumps(report, allow_nan=False))
+
+          with open("uves_preparation.json", "w") as f:
               json.dump(reports, f, indent=2)
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-              f.write("# UVES Phase 3 spectrum inspection\n\n")
-              for r in reports:
-                  f.write(f"## {r['absorber']} segment\n")
-                  f.write(f"- Product: `{r['product_id']}`\n")
-                  f.write(f"- Source file: `{r['source_filename']}`\n")
-                  f.write(f"- Download: {r['download_bytes']:,} bytes\n")
-                  f.write(f"- FITS HDUs/columns and data statistics are in `uves_inspection.json`.\n\n")
           PY
 
-      - name: Upload UVES inspection and source files
+          cat > uves_constants.py <<'PY'
+          search_parameters = {
+              "ker_fwhm_pixels": [3, 4, 5, 6, 7, 8],
+              "pm_pixel": 200,
+              "coeff_sigma": 2.0,
+              "mult_resi": 1.0,
+              "d_pix": 1.0,
+              "sn_line1": 3.0,
+              "sn_line2": 2.0,
+              "use_covariance": False,
+              "logwave": True,
+              "lam_edge_sep": 10.0,
+              "conf_level": None,
+              "verbose": True,
+              "dv": 5000.0,
+              "start_rest_wave": None,
+              "end_rest_wave": None,
+              "nboot": None,
+              "continuum_error_frac": 0.05,
+              "res_wave_start": 4000.0,
+              "res_val_start": 55800.0,
+              "res_wave_end": 10400.0,
+              "res_val_end": 50600.0,
+              "res_is_R": True,
+              "statistics": "median",
+              "snr_cut": 3.0,
+          }
+          PY
+
+          # Known-redshift mode is a targeted validation of the published DLA
+          # system, not a blind discovery run. It bypasses convolution and fits
+          # the doublet at the SQUAD catalogue's z_abs = 2.402.
+          for absorber in CIV MgII; do
+            echo "BEGIN_UVES_KNOWN_Z_FIT absorber=$absorber"
+            timeout --signal=TERM --kill-after=10s 240s qsoabsfind \
+              --input-fits-file "normalized_inputs/${absorber}.fits" \
+              --constant-file uves_constants.py \
+              --absorber "${absorber}" \
+              --output "results/${absorber}_known_z.fits" \
+              --zabs-known-file "normalized_inputs/${absorber}_known_z.fits" \
+              --headers SURVEY=ESO_UVES TARGET=HE-0027-1836 \
+              --ncpus 1 --coldens-dv 300 --trapz-ew-sigma 3 --verbose \
+              2>&1 | tee "results/${absorber}.log"
+          done
+
+          python - <<'PY'
+          import json, pathlib
+          from astropy.io import fits
+          from astropy.table import Table
+
+          summaries = []
+          for absorber in ("CIV", "MgII"):
+              path = pathlib.Path("results") / f"{absorber}_known_z.fits"
+              with fits.open(path, memmap=True) as hdus:
+                  cat = Table(hdus["ABSORBER"].data)
+                  item = {
+                      "absorber": absorber,
+                      "output": str(path),
+                      "hdus": [h.name for h in hdus],
+                      "catalogue_rows": len(cat),
+                      "catalogue_columns": cat.colnames,
+                  }
+                  for col in ("Z_ABS", f"{absorber}_EW_TOTAL",
+                              f"{absorber}_EW_TOTAL_ERROR",
+                              "QUALITY_FLAG", "SN_" + ("CIV_1548" if absorber=="CIV" else "MGII_2796"),
+                              "FIT_COST"):
+                      if col in cat.colnames and len(cat):
+                          item[col] = [float(x) for x in cat[col]]
+                  if "COLUMN_DENSITY" in [h.name for h in hdus]:
+                      cd = Table(hdus["COLUMN_DENSITY"].data)
+                      item["column_density_columns"] = cd.colnames
+                      for col in ("LOG10N", "SIG_LOG10N", "SATURATION", "LOWER_LIMIT"):
+                          if col in cd.colnames and len(cd):
+                              item[col] = [float(x) for x in cd[col]]
+                  summaries.append(item)
+          with open("uves_fit_results.json", "w") as f:
+              json.dump(summaries, f, indent=2)
+          print("UVES_FIT_RESULTS=" + json.dumps(summaries, allow_nan=False))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("# UVES known-redshift validation\n\n")
+              for item in summaries:
+                  f.write(f"## {item['absorber']}\n")
+                  f.write(f"- FITS rows: {item['catalogue_rows']}\n")
+                  f.write(f"- Z_ABS: {item.get('Z_ABS')}\n")
+                  f.write(f"- EW total: {item.get(item['absorber']+'_EW_TOTAL')} A\n")
+                  f.write(f"- Quality flag: {item.get('QUALITY_FLAG')}\n\n")
+          PY
+
+      - name: Upload UVES validation outputs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: eso-project-f-uves-inspection
+          name: eso-project-f-uves-known-z-validation
           path: |
             uves_products/
-            uves_inspection.json
+            normalized_inputs/
+            results/
+            uves_preparation.json
+            uves_fit_results.json
+            uves_constants.py
           if-no-files-found: warn
           retention-days: 7
