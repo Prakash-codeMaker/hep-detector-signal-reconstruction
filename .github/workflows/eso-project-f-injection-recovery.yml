@@ -1,0 +1,31 @@
+name: ESO SQUAD known-truth injection recovery
+
+on:
+  push:
+    branches:
+      - eso-project-f-injection-recovery
+
+permissions:
+  contents: read
+
+jobs:
+  injection-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install scientific Python stack
+        run: python -m pip install --no-cache-dir "numpy<2" scipy astropy matplotlib
+      - name: Inject known C IV and Mg II profiles and recover them
+        run: python scripts/eso_injection_recovery.py
+      - name: Upload known-truth injection and null-control evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: eso-squad-known-truth-injection-recovery
+          path: |
+            injection_data/
+            injection_results/
+          retention-days: 7
