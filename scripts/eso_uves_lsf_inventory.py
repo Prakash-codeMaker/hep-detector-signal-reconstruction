@@ -128,6 +128,17 @@ def archive_id_from_ivo(identifier: str):
     return value.split("?", 1)[1] if "?" in value else value
 
 
+def archive_dp_id_from_access_url(access_url: str):
+    """Read the actual calibration DP.ID from the DataLink file download URL.
+
+    In ESO DataLink rows, the ID field identifies the parent science dataset;
+    the calibration dataset identifier is the basename in access_url.
+    """
+    path = urllib.parse.urlparse(str(access_url or "")).path
+    value = path.rsplit("/", 1)[-1]
+    return re.sub(r"\.fits(?:\.fz|\.Z)?$", "", value, flags=re.I)
+
+
 def calibration_associations(raw_dp_id: str):
     identifier = f"ivo://eso.org/ID?{raw_dp_id}"
     url = DATALINK_URL + "?" + urllib.parse.urlencode({
@@ -156,7 +167,7 @@ def calibration_associations(raw_dp_id: str):
         "all_calibrations": calibration_rows,
         "raw_arc_exposures": [
             {
-                "dp_id": archive_id_from_ivo(r.get("ID", "")),
+                "dp_id": archive_dp_id_from_access_url(r.get("access_url", "")),
                 "ivo_id": r.get("ID", ""),
                 "eso_category": r.get("eso_category", ""),
                 "access_url": r.get("access_url", ""),
@@ -407,7 +418,7 @@ def main():
                 "raw_arc_exposures": assoc["raw_arc_exposures"],
                 "calibration_records": [
                     {
-                        "dp_id": archive_id_from_ivo(r.get("ID", "")),
+                        "dp_id": archive_dp_id_from_access_url(r.get("access_url", "")),
                         "ivo_id": r.get("ID", ""),
                         "eso_category": r.get("eso_category", ""),
                         "access_url": r.get("access_url", ""),
