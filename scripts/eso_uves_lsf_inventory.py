@@ -246,9 +246,10 @@ def inspect_line_table(path: Path, raw_dp_id: str, row: dict):
                 fwhm_pix_key = pick([r"FWHM", r"FWHM_PIX", r"WIDTH", r"LINE_FWHM"])
                 sigma_pix_key = pick([r"XWIDTH", r"LINE_SIGMA", r"SIGMA_PIX"])
                 local_dispersion_key = pick([r"PIXEL", r"DISP", r"DLAMBDA_DPIX"])
-                # SELECT is the line-table membership flag; NLinSol is a count/QC
-                # field and must not be treated as a Boolean selection mask.
-                selected_key = pick([r"SELECT"])
+                # Select marks catalogue-identified lines; NLinSol marks those
+                # actually accepted for the polynomial wavelength solution.
+                # Prefer the latter when constructing the fit-resolution sample.
+                selected_key = pick([r"NLINSOL", r"SELECT"])
                 # Pixel in the current UVES line-table schema is local dispersion
                 # [A/pixel], not a detector coordinate.
                 x_key = pick([r"X", r"XPOS", r"XPIXEL", r"PIXELPOS", r"LINE_X"])
