@@ -1,0 +1,113 @@
+name: ESO Project F public-data benchmark
+
+on:
+  push:
+    branches:
+      - eso-project-f-benchmark
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eso-project-f-qsoabsfind
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    name: ${{ matrix.survey }} SDSS/DESI example spectra
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        survey: [sdss, desi]
+
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Fetch qsoabsfind and bundled example spectra
+        shell: bash
+        run: |
+          set -euo pipefail
+          git lfs version
+          git clone --depth 1 https://github.com/abhi0395/qsoabsfind.git qsoabsfind
+          cd qsoabsfind
+          git lfs install
+          git lfs pull
+          echo "UPSTREAM_COMMIT=$(git rev-parse HEAD)" | tee ../upstream_revision.txt
+          test -s "data/${{ matrix.survey }}/qso_test_spectra.fits"
+          test -s "data/${{ matrix.survey }}/${{ matrix.survey }}_constants.py"
+          ls -lh "data/${{ matrix.survey }}/qso_test_spectra.fits"
+          python -m pip install --upgrade pip
+          python -m pip install --no-cache-dir .
+
+      - name: Run MgII and CIV on 100 bundled spectra
+        shell: bash
+        run: |
+          set -uo pipefail
+          cd qsoabsfind
+          mkdir -p ../results
+          survey="${{ matrix.survey }}"
+          input="data/${survey}/qso_test_spectra.fits"
+          constants="data/${survey}/${survey}_constants.py"
+
+          for absorber in MgII CIV; do
+            output="../results/${survey}_${absorber}.fits"
+            log="../results/${survey}_${absorber}.log"
+            echo "BEGIN survey=${survey} absorber=${absorber} at $(date -u +%FT%TZ)"
+            set +e
+            timeout --signal=TERM --kill-after=10s 180s qsoabsfind \
+              --input-fits-file "${input}" \
+              --constant-file "${constants}" \
+              --absorber "${absorber}" \
+              --output "${output}" \
+              --headers "SURVEY=${survey}" "AUTHOR=ESO_Project_F_benchmark" \
+              --ncpus 2 2>&1 | tee "${log}"
+            rc=${PIPESTATUS[0]}
+            set -e
+            echo "EXIT survey=${survey} absorber=${absorber} code=${rc}"
+            if [ ! -s "${output}" ]; then
+              echo "Expected FITS output missing for ${survey}/${absorber}" >&2
+              exit 1
+            fi
+
+            python - "${output}" "${survey}" "${absorber}" "${rc}" <<'PY'
+          import json, sys
+          from astropy.io import fits
+          from astropy.table import Table
+
+          path, survey, absorber, exit_code = sys.argv[1:]
+          with fits.open(path, memmap=True) as hdus:
+              names = [h.name for h in hdus]
+              catalog = Table(hdus["ABSORBER"].data)
+              qso_info = Table(hdus["QSO_INFO"].data) if "QSO_INFO" in names else None
+              searchable = int(qso_info["IS_QSO_AVAILABLE"].sum()) if qso_info is not None else None
+              summary = {
+                  "survey": survey,
+                  "absorber": absorber,
+                  "exit_code": int(exit_code),
+                  "processed_spectra": len(qso_info) if qso_info is not None else None,
+                  "searchable_spectra": searchable,
+                  "detected_absorbers": len(catalog),
+                  "output": path,
+                  "hdu_names": names,
+                  "catalog_columns": catalog.colnames,
+              }
+              print("BENCHMARK_RESULT=" + json.dumps(summary, allow_nan=False))
+          PY
+          done
+
+      - name: Upload benchmark outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eso-project-f-${{ matrix.survey }}-results
+          path: |
+            results/
+            upstream_revision.txt
+          if-no-files-found: warn
+          retention-days: 7
