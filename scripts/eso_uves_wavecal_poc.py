@@ -238,11 +238,49 @@ def run_recipe(esorex: str, name: str, entries: list[tuple[Path, str]]) -> list[
 
 
 def read_qc1(path: Path, arc_dp_id: str) -> dict | None:
+    """Prefer exact QC1 arcfile identity, retaining both red-chip rows."""
+    direct_path = path.parent / "arc_qc1_direct_arcfile_matches.csv"
+    direct_rows = []
+    if direct_path.exists():
+        with direct_path.open(newline="", encoding="utf-8") as handle:
+            direct_rows = [
+                row for row in csv.DictReader(handle)
+                if row.get("arc_dp_id") == arc_dp_id
+            ]
+    if direct_rows:
+        # Use chip L for the scalar comparison; preserve both chip rows below.
+        direct_rows.sort(key=lambda row: (row.get("qc1_chip") != "L", row.get("qc1_chip", "")))
+        chosen = dict(direct_rows[0])
+        chosen["match_class"] = "exact_arcfile_and_expected_chip"
+        chosen["absolute_timestamp_difference_seconds"] = str(
+            abs(float(chosen.get("qc1_timestamp_offset_seconds") or "nan"))
+        )
+        chosen["_direct_chip_rows"] = [
+            {
+                "chip": row.get("qc1_chip"),
+                "arcfile": row.get("qc1_arcfile"),
+                "pipefile": row.get("qc1_pipefile"),
+                "timestamp_offset_seconds": row.get("qc1_timestamp_offset_seconds"),
+                "resolving_power": row.get("qc1_resolving_power"),
+                "resolving_power_rms": row.get("qc1_resolving_power_rms"),
+                "fwhm_pixels": row.get("qc1_fwhm_pixels"),
+                "nlin_sol": row.get("qc1_nlin_sol"),
+                "mode": row.get("qc1_mode"),
+                "central_wavelength_A": row.get("qc1_central_wavelength_A"),
+                "binning": row.get("qc1_binning"),
+                "slit_width_arcsec": row.get("qc1_slit_width_arcsec"),
+            }
+            for row in direct_rows
+        ]
+        return chosen
+
+    # Explicitly labeled fallback for historical QC1 rows with NULL arcfile.
     if not path.exists():
         return None
     with path.open(newline="", encoding="utf-8") as handle:
         for row in csv.DictReader(handle):
             if row.get("arc_dp_id") == arc_dp_id:
+                row["match_class"] = row.get("match_class") or "timestamp_fallback"
                 return row
     return None
 
@@ -335,8 +373,17 @@ def extract_line_metrics(products: list[dict], arc_dp_id: str, qc1: dict | None)
             qc1_comparison = {
                 "qc1_arc_dp_id": arc_dp_id,
                 "qc1_match_class": qc1.get("match_class"),
+                "qc1_match_basis": qc1.get("match_basis", "timestamp-and-chip fallback"),
                 "qc1_time_difference_seconds": float(qc1.get("absolute_timestamp_difference_seconds") or "nan"),
+                "qc1_timestamp_offset_seconds": float(
+                    qc1.get("qc1_timestamp_offset_seconds")
+                    or qc1.get("absolute_timestamp_difference_seconds")
+                    or "nan"
+                ),
+                "qc1_arcfile": qc1.get("qc1_arcfile"),
+                "qc1_pipefile": qc1.get("qc1_pipefile"),
                 "qc1_chip": qc1.get("qc1_chip"),
+                "qc1_direct_chip_rows": qc1.get("_direct_chip_rows", []),
                 "qc1_mode": qc1.get("qc1_mode"),
                 "qc1_central_wavelength_A": qc1.get("qc1_central_wavelength_A"),
                 "qc1_binning": qc1.get("qc1_binning"),
@@ -522,7 +569,7 @@ def main() -> int:
         "line_metrics": line_metrics,
         "limits": [
             "This reproduces one raw red-arm calibration chain from provenance-associated frames; it does not reproduce the entire historical ESO reduction environment.",
-            "The selected QC1 row is a high-precision time/chip coincidence, not a direct DP.ID join.",
+            "The wavelength-calibration arc is matched to QC1 by exact normalized arcfile and expected chip; the format-check frame is not represented in uves_wave and is retained only through the provenance association.",
             "A reconstructed raw-arc LINE_TABLE is not byte-identical proof of the original processed calibration used for the SQUAD Phase-3 product.",
             "This first pass uses the standard pipeline extraction setting; object-weighted re-calibration requires a separate science-reduction/weights iteration.",
             "The final effective SQUAD coadd LSF may differ due to slit illumination, seeing, extraction, resampling and coaddition.",
