@@ -31,11 +31,12 @@ for directory in (DOWNLOADS, EXTRACT, REPORTS):
 HEADERS = {"User-Agent": "UVES-SQUAD-LSF-archive-probe/1.0"}
 
 SOURCES = {
-    # Official ESO Phase-3 ancillary archive for the SQUAD DR1 J003023-181956
-    # product. TAP phase3v2.product_files identifies this as ASSON2.
-    "squad_reduction_tar": "https://dataportal.eso.org/dataPortal/file/ADP.2019-03-12T05:26:43.870",
-    # Exact red-lower and red-upper two-dimensional products for the science
-    # exposure UVES.2011-11-04T00:36:20.079, verified from the same ESO TAP table.
+    # Official ESO ASSON2 reduction bundles for all three SQUAD DR1 Phase-3
+    # products. IDs were resolved from phase3v2.product_files.
+    "squad_reduction_j000149_tar": "https://dataportal.eso.org/dataPortal/file/ADP.2019-03-12T05:26:43.819",
+    "squad_reduction_j003023_tar": "https://dataportal.eso.org/dataPortal/file/ADP.2019-03-12T05:26:43.870",
+    "squad_reduction_j010516_tar": "https://dataportal.eso.org/dataPortal/file/ADP.2019-03-12T05:26:43.957",
+    # Exact red-lower and red-upper 2-D products for the J003023 target exposure.
     "idp_red_lower_2d": "https://dataportal.eso.org/dataPortal/file/ADP.2021-10-11T15:28:14.045",
     "idp_red_upper_2d": "https://dataportal.eso.org/dataPortal/file/ADP.2021-10-11T15:28:14.046",
 }
@@ -173,14 +174,17 @@ def main():
         dest = DOWNLOADS / (key + (".tar.gz" if key.endswith("_tar") else ".fits"))
         downloads[key] = fetch(url, dest)
 
-    reduction_tar = DOWNLOADS / "squad_reduction_tar.tar.gz"
+    reduction_archives = [
+        ("J000149-015939", DOWNLOADS / "squad_reduction_j000149_tar.tar.gz"),
+        ("J003023-181956", DOWNLOADS / "squad_reduction_j003023_tar.tar.gz"),
+        ("J010516-184642", DOWNLOADS / "squad_reduction_j010516_tar.tar.gz"),
+    ]
     manifests = {}
     extracted = []
-    # The reduction bundle is the authoritative ASSON2 ancillary archive and
-    # already contains the original CPL products plus the raw-input manifests.
-    # The final-spectrum bundle is omitted because it does not add the original
-    # per-exposure reduction products needed for the LSF audit.
-    for key, archive_path in (("reduction", reduction_tar),):
+    # Each ASSON2 archive contains the original CPL products and raw-input
+    # metadata for one SQUAD quasar. Keep each target in its own extraction root.
+    for target_name, archive_path in reduction_archives:
+        key = target_name
         with tarfile.open(archive_path, "r:gz") as archive:
             members = archive.getmembers()
             rows = []
@@ -276,10 +280,24 @@ def main():
 
     summary = {
         "status": "complete",
-        "goal": "Inspect the official ESO SQUAD ASSON2 reduction archive and exact science-exposure REDL/REDU IDP 2-D products for retained LINE_TABLE, weights, ThAr, UPL, and reduction-script evidence.",
-        "science_parent": "UVES.2011-11-04T00:36:20.079",
-        "squad_product": "ADP.2019-03-12T05:26:43.868",
-        "squad_reduction_ancillary_file": "ADP.2019-03-12T05:26:43.870",
+        "goal": "Inspect the official ESO ASSON2 reduction archives for all three SQUAD DR1 targets and the exact J003023 red-chip IDP 2-D products for retained LINE_TABLE, weights, ThAr, UPL, and reduction-script evidence.",
+        "squad_phase3_products": {
+            "J000149-015939": {
+                "product_id": "ADP.2019-03-12T05:26:43.817",
+                "reduction_ancillary_id": "ADP.2019-03-12T05:26:43.819",
+                "provenance_science_exposures": 12,
+            },
+            "J003023-181956": {
+                "product_id": "ADP.2019-03-12T05:26:43.868",
+                "reduction_ancillary_id": "ADP.2019-03-12T05:26:43.870",
+                "provenance_science_exposures": 56,
+            },
+            "J010516-184642": {
+                "product_id": "ADP.2019-03-12T05:26:43.955",
+                "reduction_ancillary_id": "ADP.2019-03-12T05:26:43.957",
+                "provenance_science_exposures": 8,
+            },
+        },
         "idp_2d_parent_product": "ADP.2021-10-11T15:28:14.044",
         "idp_red_lower_file": "ADP.2021-10-11T15:28:14.045",
         "idp_red_upper_file": "ADP.2021-10-11T15:28:14.046",
