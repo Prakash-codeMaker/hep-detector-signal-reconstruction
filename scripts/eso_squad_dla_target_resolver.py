@@ -99,6 +99,11 @@ def main():
         for t in all_results["targets"]
     ]
     print("SQUAD_TAP_PRODUCT_RESOLUTION=" + json.dumps(summary, indent=2))
+    print("SQUAD_LONG_RED_PRODUCTS=" + json.dumps([
+        {k: row.get(k) for k in ("dp_id","target_name","em_min","em_max",
+          "em_res_power","snr","obs_collection","access_url")}
+        for row in all_results["collection_spectra_long_red"]
+    ], indent=2))
     if not any(t["tap_rows"] for t in all_results["targets"]):
         raise RuntimeError("ESO TAP returned no products for any candidate DLA sightline")
 if __name__ == "__main__":
