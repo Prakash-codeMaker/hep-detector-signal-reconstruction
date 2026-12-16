@@ -365,9 +365,9 @@ def main():
     else:
         (OUT / "uves_qc1_date_matched_rows.csv").write_text("source_date\n")
     with (OUT / "uves_qc1_setup_summary.csv").open("w", newline="") as f:
-        fields = ["lambda_central", "ins_mode", "chip", "bin", "slit_width", "n",
+        fields = ["lambda_central", "ins_mode", "chip", "bin", "slit_width", "n", "n_dates",
                   "median_resolving_power", "min_resolving_power", "max_resolving_power",
-                  "median_line_fwhm_pixels", "dates"]
+                  "median_line_fwhm_pixels", "nlin_sol_non_null", "median_nlin_sol", "dates"]
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
         for row in setup_summary:
