@@ -116,8 +116,8 @@ def initial(ncomp, spec, seed):
 
 
 def fit_ion(name, spec, wave, flux, err, expected, valid, resolving_power):
-    dlog = 1.88324151360398e-6
-    dv_pix = C * math.log(10) * dlog
+    dlog = float(np.nanmedian(np.diff(np.log(wave))))
+    dv_pix = C * dlog
     sigma_lsf_pix = ((C/resolving_power)/2.354820045) / dv_pix
     lines = []
     for j, rest in enumerate(spec["rest"]):
@@ -226,7 +226,7 @@ def fit_ion(name, spec, wave, flux, err, expected, valid, resolving_power):
             "median_Phase3_ERR_fit_windows": [
                 float(np.median(d["sig"][d["good"]])) for d in lines
             ],
-            "median_ancillary_expected_fluctuation_fit_windows": [
+            "median_auxiliary_expected_fluctuation_or_ERR_fit_windows": [
                 float(np.median(expected[d["ix"]][d["good"]])) for d in lines
             ],
             "instrumental_FWHM_km_s": C/resolving_power,
