@@ -21,8 +21,8 @@ OUT.mkdir(parents=True, exist_ok=True)
 QC1_URL = "https://archive.eso.org/bin/qc1_cgi"
 USER_AGENT = "SQUAD-UVES-QC1-arc-date-match/1.0 (research reproducibility)"
 FIELDS = [
-    "mjd_obs", "civil_date", "resol_med", "resol_rms", "fwhm_med",
-    "nlin_sol", "lambda_central", "ins_mode", "bin", "slit_width", "chip",
+    "mjd_obs", "civil_date", "arcfile", "pipefile", "resol_med", "resol_rms",
+    "fwhm_med", "nlin_sol", "lambda_central", "ins_mode", "bin", "slit_width", "chip",
 ]
 OUTPUT_FIELDS = FIELDS + ["source_date", "query_url"]
 
@@ -45,6 +45,7 @@ def qc1_day_url(day: str) -> str:
     params = {
         "action": "qc1_browse_get", "table": "uves_wave",
         "field_civil_date": "civil_date", "field_mjd_obs": "mjd_obs",
+        "field_arcfile": "arcfile", "field_pipefile": "pipefile",
         "field_resol_med": "resol_med", "field_resol_rms": "resol_rms",
         "field_fwhm_med": "fwhm_med", "field_nlin_sol": "nlin_sol",
         "field_lambda_central": "lambda_central", "field_ins_mode": "ins_mode",
@@ -185,11 +186,12 @@ def main():
         "queried_dates": logs,
         "errors": errors,
         "interpretation": (
-            "The query expands coverage to civil dates adjacent to the UTC dates in raw arc DP.IDs. "
-            "The timestamp matcher uses UTC timestamps reconstructed from QC1 MJD, not the civil_date label."
+            "The query expands coverage to civil dates adjacent to the UTC dates in raw arc DP.IDs and "
+            "retains QC1 arcfile and pipefile identifiers. Populated arcfile values support direct raw-ID "
+            "joins; historical rows with NULL arcfile require an explicitly labeled timestamp-and-chip fallback."
         ),
         "limitations": [
-            "The QC1 table does not expose the raw archive DP.ID in this query; timestamp coincidence is evidence of observation identity, not a direct DP.ID foreign-key match.",
+            "QC1 arcfile is populated only for part of the historical record; rows with NULL arcfile require timestamp-based fallback matching.",
             "QC1 civil_date and the UTC calendar date encoded by MJD commonly differ by one day; timestamp matching must use MJD UTC.",
             "MJD values with only three decimal places have roughly 86.4 seconds of quantization and cannot establish sub-minute identity.",
             "QC1 resolving power and FWHM are arc-lamp calibration diagnostics, not the effective LSF of the extracted and coadded SQUAD science spectrum.",
