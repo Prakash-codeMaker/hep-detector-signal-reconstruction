@@ -211,7 +211,7 @@ jobs:
           primary.header["Z_QSO"]=z_qso
           primary.header["Z_DLA"]=z_dla
           primary.header["FLUXNORM"]=True
-          primary.header["VALIDPIX"]="STATUS==1 and NPBCLIP>0 when available"
+          primary.header["VALIDPIX"]="STATUS==1 and NPACLIP>0 and expected fluctuation>0"
           metadata=Table({
               "Z_QSO":[z_qso],
               "RA_QSO":[7.598667],
