@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import json
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -18,17 +19,14 @@ import numpy as np
 from astropy.io import fits
 
 ROOT = Path.cwd()
-REDUCTION_ROOT_CANDIDATES = (
-    ROOT / "squad_archive_probe/reduction_extract/reduction/J003023-181956",
-    ROOT / "reduction_extract/reduction/J003023-181956",
-)
+REDUCTION_SEARCH_ROOT = ROOT / "squad_archive_probe/reduction_extract"
 OUT = ROOT / "squad_archive_probe/lsf_analysis"
-TARGET_DATE = "2011-11-04T00:36:20.079"
 TARGET_DP_ID = "UVES.2011-11-04T00:36:20.079"
-TARGET_RAW_NAME = "q0027m1836_sci_564_06.fits"
 FWHM_FACTOR = 2.354820045
 BIN_WIDTH_A = 50.0
-LINE_HDU_TO_WINDOW = {1: 1, 4: 2, 7: 3}
+# WIN2 is the UVES optimum-extraction window. The original 84 WPol files were
+# audited: WIN1/WIN2/WIN3 arrays were identical, so keep WIN2 once only.
+LINE_HDU_TO_WINDOW = {4: 2}
 
 
 def header_value(header: fits.Header, *keys: str) -> str:
@@ -77,57 +75,58 @@ def numeric(data: Any, name: str | None, n: int) -> np.ndarray:
         return np.full(n, np.nan, dtype=float)
 
 
-def load_science_arc_links() -> dict[tuple[str, str], dict[str, str]]:
+def load_science_arc_links(reduction_roots: list[Path]) -> dict[tuple[str, str], dict[str, str]]:
     """Pair each archive LINE_TABLE arc with its WCALIB_SCIENCE raw input."""
     links: dict[tuple[str, str], dict[str, str]] = {}
-    for path in sorted(REDUCTION_ROOT.rglob("thar_*.fits")):
-        try:
-            with fits.open(path, memmap=False, ignore_missing_end=True) as hdul:
-                arc: dict[str, str] = {}
-                science: dict[str, str] = {}
-                for hdu in hdul:
-                    hdr = hdu.header
-                    cat = category(hdr)
-                    name = raw_name(hdr)
-                    if not cat or not name:
-                        continue
-                    row = {
-                        "raw_name": name,
-                        "date_obs": header_value(hdr, "DATE-OBS"),
-                        "mjd_obs": header_value(hdr, "MJD-OBS"),
-                        "mode": header_value(hdr, "HIERARCH ESO INS MODE"),
-                        "grating1_encoder": header_value(hdr, "HIERARCH ESO INS GRAT1 ENC"),
-                        "grating2_encoder": header_value(hdr, "HIERARCH ESO INS GRAT2 ENC"),
-                        "slit": header_value(hdr, "HIERARCH ESO INS SLIT1 NAME"),
-                        "binx": header_value(hdr, "HIERARCH ESO DET WIN1 BINX"),
-                        "biny": header_value(hdr, "HIERARCH ESO DET WIN1 BINY"),
-                        "category": cat,
-                    }
-                    if cat.startswith("LINE_TABLE_"):
-                        arc = row
-                    elif cat.startswith("WCALIB_SCIENCE_"):
-                        science = row
-                if arc and science:
-                    chip = chip_for_category(arc["category"])
-                    links[(science["raw_name"].lower(), chip)] = {
-                        "science_raw_name": science["raw_name"],
-                        "science_date_obs": science["date_obs"],
-                        "science_mjd_obs": science["mjd_obs"],
-                        "science_category": science["category"],
-                        "arc_raw_name": arc["raw_name"],
-                        "arc_date_obs": arc["date_obs"],
-                        "arc_mjd_obs": arc["mjd_obs"],
-                        "line_table_category": arc["category"],
-                        "mode": arc["mode"] or science["mode"],
-                        "grating1_encoder": arc["grating1_encoder"] or science["grating1_encoder"],
-                        "grating2_encoder": arc["grating2_encoder"] or science["grating2_encoder"],
-                        "slit": arc["slit"] or science["slit"],
-                        "binx": arc["binx"] or science["binx"],
-                        "biny": arc["biny"] or science["biny"],
-                        "association_product": str(path.relative_to(ROOT)),
-                    }
-        except Exception as exc:
-            print(f"WARNING: could not parse association FITS {path}: {exc}", flush=True)
+    for reduction_root in reduction_roots:
+        for path in sorted(reduction_root.rglob("thar_*.fits")):
+            try:
+                with fits.open(path, memmap=False, ignore_missing_end=True) as hdul:
+                    arc: dict[str, str] = {}
+                    science: dict[str, str] = {}
+                    for hdu in hdul:
+                        hdr = hdu.header
+                        cat = category(hdr)
+                        name = raw_name(hdr)
+                        if not cat or not name:
+                            continue
+                        row = {
+                            "raw_name": name,
+                            "date_obs": header_value(hdr, "DATE-OBS"),
+                            "mjd_obs": header_value(hdr, "MJD-OBS"),
+                            "mode": header_value(hdr, "HIERARCH ESO INS MODE"),
+                            "grating1_encoder": header_value(hdr, "HIERARCH ESO INS GRAT1 ENC"),
+                            "grating2_encoder": header_value(hdr, "HIERARCH ESO INS GRAT2 ENC"),
+                            "slit": header_value(hdr, "HIERARCH ESO INS SLIT1 NAME"),
+                            "binx": header_value(hdr, "HIERARCH ESO DET WIN1 BINX"),
+                            "biny": header_value(hdr, "HIERARCH ESO DET WIN1 BINY"),
+                            "category": cat,
+                        }
+                        if cat.startswith("LINE_TABLE_"):
+                            arc = row
+                        elif cat.startswith("WCALIB_SCIENCE_"):
+                            science = row
+                    if arc and science:
+                        chip = chip_for_category(arc["category"])
+                        links[(science["raw_name"].lower(), chip)] = {
+                            "science_raw_name": science["raw_name"],
+                            "science_date_obs": science["date_obs"],
+                            "science_mjd_obs": science["mjd_obs"],
+                            "science_category": science["category"],
+                            "arc_raw_name": arc["raw_name"],
+                            "arc_date_obs": arc["date_obs"],
+                            "arc_mjd_obs": arc["mjd_obs"],
+                            "line_table_category": arc["category"],
+                            "mode": arc["mode"] or science["mode"],
+                            "grating1_encoder": arc["grating1_encoder"] or science["grating1_encoder"],
+                            "grating2_encoder": arc["grating2_encoder"] or science["grating2_encoder"],
+                            "slit": arc["slit"] or science["slit"],
+                            "binx": arc["binx"] or science["binx"],
+                            "biny": arc["biny"] or science["biny"],
+                            "association_product": str(path.relative_to(ROOT)),
+                        }
+            except Exception as exc:
+                print(f"WARNING: could not parse association FITS {path}: {exc}", flush=True)
     return links
 
 
@@ -139,6 +138,48 @@ def science_name_and_chip(path: Path) -> tuple[str, str]:
     return match.group(1) + ".fits", chip
 
 
+def load_inventory_index() -> tuple[set[str], dict[str, str]]:
+    """Return the SQUAD provenance DP.IDs and associated target labels."""
+    path = ROOT / "uves_lsf_results/uves_lsf_inventory.json"
+    if not path.exists():
+        return set(), {}
+    inventory = json.loads(path.read_text(encoding="utf-8"))
+    raw_ids: set[str] = set()
+    target_by_id: dict[str, str] = {}
+    for sample in inventory.get("samples", []):
+        target = str(sample.get("target", ""))
+        for dp_id in sample.get("raw_dp_ids", []):
+            raw_ids.add(str(dp_id))
+            target_by_id[str(dp_id)] = target
+    return raw_ids, target_by_id
+
+
+def resolve_science_dp_id(date_obs: str, raw_ids: set[str]) -> str:
+    """Match DATE-OBS to a known provenance DP.ID; do not invent unmatched IDs."""
+    if not date_obs:
+        return ""
+    exact = "UVES." + date_obs.strip()
+    if exact in raw_ids:
+        return exact
+    try:
+        dt = datetime.fromisoformat(date_obs.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return ""
+    nearest: list[tuple[float, str]] = []
+    for candidate in raw_ids:
+        try:
+            stamp = datetime.fromisoformat(candidate.removeprefix("UVES.").replace("Z", "+00:00"))
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            nearest.append((abs((stamp - dt).total_seconds()), candidate))
+        except ValueError:
+            continue
+    nearest.sort()
+    return nearest[0][1] if nearest and nearest[0][0] <= 0.25 else ""
+
+
 def write_csv(path: Path, rows: list[dict[str, Any]], fallback_fields: list[str]) -> None:
     fields = list(rows[0]) if rows else fallback_fields
     with path.open("w", newline="", encoding="utf-8") as handle:
@@ -148,21 +189,28 @@ def write_csv(path: Path, rows: list[dict[str, Any]], fallback_fields: list[str]
 
 
 def main() -> int:
-    reduction_root = next((p for p in REDUCTION_ROOT_CANDIDATES if p.exists()), None)
-    if reduction_root is None:
-        discovered = list(ROOT.glob("**/reduction_extract/reduction/J003023-181956"))
-        reduction_root = discovered[0] if discovered else None
-    if reduction_root is None:
+    reduction_roots = sorted(
+        p for p in REDUCTION_SEARCH_ROOT.glob("**/reduction/J*") if p.is_dir()
+    )
+    if not reduction_roots:
+        reduction_roots = sorted(
+            p for p in ROOT.glob("**/reduction_extract/**/reduction/J*") if p.is_dir()
+        )
+    if not reduction_roots:
         raise FileNotFoundError(
-            "Could not locate extracted SQUAD reduction folder; checked "
-            + ", ".join(str(p) for p in REDUCTION_ROOT_CANDIDATES)
+            f"Could not locate extracted SQUAD reduction roots beneath {REDUCTION_SEARCH_ROOT}"
         )
     OUT.mkdir(parents=True, exist_ok=True)
 
-    global REDUCTION_ROOT
-    REDUCTION_ROOT = reduction_root
-    links = load_science_arc_links()
-    wpol_files = sorted(REDUCTION_ROOT.rglob("wpol_*.fits"))
+    links = load_science_arc_links(reduction_roots)
+    science_identity_by_name: dict[str, dict[str, str]] = {}
+    for (name, _chip), record in links.items():
+        if record.get("science_date_obs"):
+            science_identity_by_name.setdefault(name, record)
+    raw_ids, target_by_dpid = load_inventory_index()
+    wpol_files = sorted({
+        path for root in reduction_roots for path in root.rglob("wpol_*.fits")
+    })
     measurements: list[dict[str, Any]] = []
     summaries: list[dict[str, Any]] = []
     bins_out: list[dict[str, Any]] = []
@@ -171,10 +219,22 @@ def main() -> int:
         science, chip = science_name_and_chip(path)
         if not science:
             continue
-        link = links.get((science.lower(), chip), {})
-        is_target = (
-            science.lower() == TARGET_RAW_NAME.lower()
-            and link.get("science_date_obs") == TARGET_DATE
+        chip_link = links.get((science.lower(), chip), {})
+        identity_link = chip_link or science_identity_by_name.get(science.lower(), {})
+        science_date = identity_link.get("science_date_obs", "")
+        science_dp_id = resolve_science_dp_id(science_date, raw_ids)
+        science_target = target_by_dpid.get(science_dp_id, "")
+        science_link_basis = (
+            "same-chip WCALIB_SCIENCE/LINE_TABLE header pair"
+            if chip_link else
+            "counterpart-chip WCALIB_SCIENCE header plus WPol science filename"
+            if identity_link else
+            "WPol science filename only; no WCALIB_SCIENCE header link recovered"
+        )
+        arc_link_basis = (
+            "same-chip LINE_TABLE raw-input header"
+            if chip_link and chip_link.get("arc_raw_name") else
+            "not recovered for this chip"
         )
         try:
             with fits.open(path, memmap=False, ignore_missing_end=True) as hdul:
@@ -182,6 +242,9 @@ def main() -> int:
                     (category(h.header) for h in hdul if category(h.header).startswith("LINE_TABLE_")),
                     "",
                 )
+                table_header = hdul[0].header if len(hdul) else fits.Header()
+                line_table_raw1_name = raw_name(table_header)
+                line_table_date_obs = header_value(table_header, "DATE-OBS")
                 for hdu_index, hdu in enumerate(hdul):
                     window = LINE_HDU_TO_WINDOW.get(hdu_index)
                     if window is None:
@@ -223,12 +286,17 @@ def main() -> int:
 
                     for idx in chosen:
                         measurements.append({
-                            "science_dp_id": TARGET_DP_ID if is_target else "",
-                            "science_raw_name": link.get("science_raw_name", science),
-                            "science_date_obs": link.get("science_date_obs", ""),
-                            "arc_raw_name": link.get("arc_raw_name", ""),
-                            "arc_date_obs": link.get("arc_date_obs", ""),
-                            "arc_mjd_obs": link.get("arc_mjd_obs", ""),
+                            "science_dp_id": science_dp_id,
+                            "science_target": science_target,
+                            "science_raw_name": identity_link.get("science_raw_name", science),
+                            "science_date_obs": science_date,
+                            "science_link_basis": science_link_basis,
+                            "arc_raw_name": chip_link.get("arc_raw_name", ""),
+                            "arc_date_obs": chip_link.get("arc_date_obs", ""),
+                            "arc_mjd_obs": chip_link.get("arc_mjd_obs", ""),
+                            "arc_link_basis": arc_link_basis,
+                            "line_table_header_raw1_name": line_table_raw1_name,
+                            "line_table_header_date_obs": line_table_date_obs,
                             "chip": chip,
                             "window": f"WIN{window}",
                             "line_table_category": cat,
@@ -245,23 +313,26 @@ def main() -> int:
                             "nlinsol": float(nlinsol[idx]) if np.isfinite(nlinsol[idx]) else None,
                             "select": float(select[idx]) if np.isfinite(select[idx]) else None,
                             "pipeline_resol": float(direct_r[idx]) if np.isfinite(direct_r[idx]) else None,
-                            "mode": link.get("mode", ""),
-                            "grating1_encoder": link.get("grating1_encoder", ""),
-                            "grating2_encoder": link.get("grating2_encoder", ""),
-                            "binx": link.get("binx", ""),
-                            "biny": link.get("biny", ""),
-                            "slit": link.get("slit", ""),
+                            "mode": chip_link.get("mode", identity_link.get("mode", "")),
+                            "grating1_encoder": chip_link.get("grating1_encoder", identity_link.get("grating1_encoder", "")),
+                            "grating2_encoder": chip_link.get("grating2_encoder", identity_link.get("grating2_encoder", "")),
+                            "binx": chip_link.get("binx", identity_link.get("binx", "")),
+                            "biny": chip_link.get("biny", identity_link.get("biny", "")),
+                            "slit": chip_link.get("slit", identity_link.get("slit", "")),
                         })
 
                     r = resolving_power[accepted]
                     f = fwhm[accepted]
                     w = wave[accepted]
                     summaries.append({
-                        "science_dp_id": TARGET_DP_ID if is_target else "",
-                        "science_raw_name": link.get("science_raw_name", science),
-                        "science_date_obs": link.get("science_date_obs", ""),
-                        "arc_raw_name": link.get("arc_raw_name", ""),
-                        "arc_date_obs": link.get("arc_date_obs", ""),
+                        "science_dp_id": science_dp_id,
+                        "science_target": science_target,
+                        "science_raw_name": identity_link.get("science_raw_name", science),
+                        "science_date_obs": science_date,
+                        "science_link_basis": science_link_basis,
+                        "arc_raw_name": chip_link.get("arc_raw_name", ""),
+                        "arc_date_obs": chip_link.get("arc_date_obs", ""),
+                        "arc_link_basis": arc_link_basis,
                         "chip": chip,
                         "window": f"WIN{window}",
                         "line_table_category": cat,
@@ -284,10 +355,13 @@ def main() -> int:
                         for b in sorted(set(wave_bin.tolist())):
                             in_bin = wave_bin == b
                             bins_out.append({
-                                "science_dp_id": TARGET_DP_ID if is_target else "",
-                                "science_raw_name": link.get("science_raw_name", science),
-                                "science_date_obs": link.get("science_date_obs", ""),
-                                "arc_raw_name": link.get("arc_raw_name", ""),
+                                "science_dp_id": science_dp_id,
+                                "science_target": science_target,
+                                "science_raw_name": identity_link.get("science_raw_name", science),
+                                "science_date_obs": science_date,
+                                "science_link_basis": science_link_basis,
+                                "arc_raw_name": chip_link.get("arc_raw_name", ""),
+                                "arc_link_basis": arc_link_basis,
                                 "chip": chip,
                                 "window": f"WIN{window}",
                                 "line_table_file": file_path,
@@ -314,15 +388,13 @@ def main() -> int:
 
     target_summary = [
         row for row in summaries
-        if row.get("science_date_obs") == TARGET_DATE
-        and row.get("science_raw_name", "").lower() == TARGET_RAW_NAME.lower()
+        if row.get("science_dp_id") == TARGET_DP_ID
         and row.get("window") == "WIN2"
         and row.get("median_R") is not None
     ]
     target_bins = [
         row for row in bins_out
-        if row.get("science_date_obs") == TARGET_DATE
-        and row.get("science_raw_name", "").lower() == TARGET_RAW_NAME.lower()
+        if row.get("science_dp_id") == TARGET_DP_ID
         and row.get("window") == "WIN2"
     ]
     target = {
@@ -334,9 +406,20 @@ def main() -> int:
         "optimum_extraction_window": "WIN2",
         "target_WIN2_line_table_summaries": target_summary,
         "target_WIN2_wavelength_binned_R_50A": target_bins,
+        "target_science_linkage_note": (
+            "Same-chip line tables are directly paired where a WCALIB_SCIENCE/LINE_TABLE "
+            "header pair exists. A counterpart-chip header can identify the science exposure "
+            "but does not substitute for a missing chip-specific arc-input link."
+        ),
+        "total_reduction_roots": len(reduction_roots),
+        "reduction_targets": [p.name for p in reduction_roots],
         "total_wpol_files": len(wpol_files),
+        "canonical_line_table_window": "WIN2",
+        "line_table_products_analysed": len(wpol_files),
         "line_table_windows_analysed": len(summaries),
         "accepted_line_measurements": len(measurements),
+        "science_dp_ids_resolved": len({m["science_dp_id"] for m in measurements if m.get("science_dp_id")}),
+        "science_targets_covered": sorted({m["science_target"] for m in measurements if m.get("science_target")}),
         "outputs": {
             "line_measurements_csv": str(measurement_csv.relative_to(ROOT)),
             "file_summary_csv": str(summary_csv.relative_to(ROOT)),
