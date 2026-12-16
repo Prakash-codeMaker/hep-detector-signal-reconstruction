@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""Analyse original per-exposure SQUAD UVES LINE_TABLE products.
+
+The SQUAD DR1 reduction archive preserves the CPL line tables and the
+WCALIB_SCIENCE -> LINE_TABLE pairing. Measurements are kept by exposure,
+arm/chip, extraction window and instrument setup; unlike configurations are
+never pooled. WIN2 is treated as the optimum-extraction window.
+"""
+from __future__ import annotations
+
+import csv
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from astropy.io import fits
+
+ROOT = Path.cwd()
+REDUCTION_ROOT = ROOT / "squad_archive_probe/reduction_extract/reduction/J003023-181956"
+OUT = ROOT / "squad_archive_probe/lsf_analysis"
+TARGET_DATE = "2011-11-04T00:36:20.079"
+TARGET_DP_ID = "UVES.2011-11-04T00:36:20.079"
+TARGET_RAW_NAME = "q0027m1836_sci_564_06.fits"
+FWHM_FACTOR = 2.354820045
+BIN_WIDTH_A = 50.0
+LINE_HDU_TO_WINDOW = {1: 1, 4: 2, 7: 3}
+
+
+def header_value(header: fits.Header, *keys: str) -> str:
+    for key in keys:
+        value = header.get(key)
+        if value not in (None, ""):
+            return str(value).strip()
+    return ""
+
+
+def category(header: fits.Header) -> str:
+    return header_value(header, "HIERARCH ESO PRO CATG", "PRO.CATG", "ESO PRO CATG").upper()
+
+
+def raw_name(header: fits.Header) -> str:
+    value = header_value(
+        header,
+        "HIERARCH ESO PRO REC1 RAW1 NAME",
+        "ESO PRO REC1 RAW1 NAME",
+        "PRO REC1 RAW1 NAME",
+    )
+    return Path(value).name if value else ""
+
+
+def chip_for_category(value: str) -> str:
+    for suffix, chip in (("REDL", "L"), ("REDU", "U"), ("BLUE", "B")):
+        if value.endswith(suffix):
+            return chip
+    return ""
+
+
+def columns_for(hdu: fits.hdu.base.ExtensionHDU) -> dict[str, str]:
+    data = hdu.data
+    names = list(getattr(data, "names", []) or [])
+    if not names and getattr(data, "dtype", None) is not None:
+        names = list(data.dtype.names or [])
+    return {str(name).lower(): str(name) for name in names}
+
+
+def numeric(data: Any, name: str | None, n: int) -> np.ndarray:
+    if not name:
+        return np.full(n, np.nan, dtype=float)
+    try:
+        return np.asarray(data[name], dtype=float).reshape(n)
+    except (TypeError, ValueError, KeyError):
+        return np.full(n, np.nan, dtype=float)
+
+
+def load_science_arc_links() -> dict[tuple[str, str], dict[str, str]]:
+    """Pair each archive LINE_TABLE arc with its WCALIB_SCIENCE raw input."""
+    links: dict[tuple[str, str], dict[str, str]] = {}
+    for path in sorted(REDUCTION_ROOT.rglob("thar_*.fits")):
+        try:
+            with fits.open(path, memmap=False, ignore_missing_end=True) as hdul:
+                arc: dict[str, str] = {}
+                science: dict[str, str] = {}
+                for hdu in hdul:
+                    hdr = hdu.header
+                    cat = category(hdr)
+                    name = raw_name(hdr)
+                    if not cat or not name:
+                        continue
+                    row = {
+                        "raw_name": name,
+                        "date_obs": header_value(hdr, "DATE-OBS"),
+                        "mjd_obs": header_value(hdr, "MJD-OBS"),
+                        "mode": header_value(hdr, "HIERARCH ESO INS MODE"),
+                        "grating1_encoder": header_value(hdr, "HIERARCH ESO INS GRAT1 ENC"),
+                        "grating2_encoder": header_value(hdr, "HIERARCH ESO INS GRAT2 ENC"),
+                        "slit": header_value(hdr, "HIERARCH ESO INS SLIT1 NAME"),
+                        "binx": header_value(hdr, "HIERARCH ESO DET WIN1 BINX"),
+                        "biny": header_value(hdr, "HIERARCH ESO DET WIN1 BINY"),
+                        "category": cat,
+                    }
+                    if cat.startswith("LINE_TABLE_"):
+                        arc = row
+                    elif cat.startswith("WCALIB_SCIENCE_"):
+                        science = row
+                if arc and science:
+                    chip = chip_for_category(arc["category"])
+                    links[(science["raw_name"].lower(), chip)] = {
+                        "science_raw_name": science["raw_name"],
+                        "science_date_obs": science["date_obs"],
+                        "science_mjd_obs": science["mjd_obs"],
+                        "science_category": science["category"],
+                        "arc_raw_name": arc["raw_name"],
+                        "arc_date_obs": arc["date_obs"],
+                        "arc_mjd_obs": arc["mjd_obs"],
+                        "line_table_category": arc["category"],
+                        "mode": arc["mode"] or science["mode"],
+                        "grating1_encoder": arc["grating1_encoder"] or science["grating1_encoder"],
+                        "grating2_encoder": arc["grating2_encoder"] or science["grating2_encoder"],
+                        "slit": arc["slit"] or science["slit"],
+                        "binx": arc["binx"] or science["binx"],
+                        "biny": arc["biny"] or science["biny"],
+                        "association_product": str(path.relative_to(ROOT)),
+                    }
+        except Exception as exc:
+            print(f"WARNING: could not parse association FITS {path}: {exc}", flush=True)
+    return links
+
+
+def science_name_and_chip(path: Path) -> tuple[str, str]:
+    match = re.match(r"^wpol_(.+)_([blu])$", path.stem, flags=re.IGNORECASE)
+    if not match:
+        return "", ""
+    chip = {"b": "B", "l": "L", "u": "U"}[match.group(2).lower()]
+    return match.group(1) + ".fits", chip
+
+
+def write_csv(path: Path, rows: list[dict[str, Any]], fallback_fields: list[str]) -> None:
+    fields = list(rows[0]) if rows else fallback_fields
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def main() -> int:
+    if not REDUCTION_ROOT.exists():
+        raise FileNotFoundError(f"Missing SQUAD extraction: {REDUCTION_ROOT}")
+    OUT.mkdir(parents=True, exist_ok=True)
+
+    links = load_science_arc_links()
+    wpol_files = sorted(REDUCTION_ROOT.rglob("wpol_*.fits"))
+    measurements: list[dict[str, Any]] = []
+    summaries: list[dict[str, Any]] = []
+    bins_out: list[dict[str, Any]] = []
+
+    for path in wpol_files:
+        science, chip = science_name_and_chip(path)
+        if not science:
+            continue
+        link = links.get((science.lower(), chip), {})
+        is_target = (
+            science.lower() == TARGET_RAW_NAME.lower()
+            and link.get("science_date_obs") == TARGET_DATE
+        )
+        try:
+            with fits.open(path, memmap=False, ignore_missing_end=True) as hdul:
+                cat = next(
+                    (category(h.header) for h in hdul if category(h.header).startswith("LINE_TABLE_")),
+                    "",
+                )
+                for hdu_index, hdu in enumerate(hdul):
+                    window = LINE_HDU_TO_WINDOW.get(hdu_index)
+                    if window is None:
+                        continue
+                    cols = columns_for(hdu)
+                    if not {"wavec", "xwidth", "pixel"}.issubset(cols):
+                        continue
+                    data = hdu.data
+                    n = len(data)
+                    if n == 0:
+                        continue
+                    wave = numeric(data, cols.get("wavec"), n)
+                    sigma = numeric(data, cols.get("xwidth"), n)
+                    disp = numeric(data, cols.get("pixel"), n)
+                    nlinsol = numeric(data, cols.get("nlinsol"), n)
+                    select = numeric(data, cols.get("select"), n)
+                    direct_r = numeric(data, cols.get("resol"), n)
+                    valid = (
+                        np.isfinite(wave) & np.isfinite(sigma) & np.isfinite(disp)
+                        & (wave > 0) & (sigma > 0) & (np.abs(disp) > 0)
+                    )
+                    if "nlinsol" in cols:
+                        accepted = valid & (nlinsol == 1)
+                        selection = "NLinSol=1"
+                    elif "select" in cols:
+                        accepted = valid & (select == 1)
+                        selection = "Select=1 fallback; NLinSol absent"
+                    else:
+                        accepted = valid
+                        selection = "finite positive-width rows; no selection field"
+                    fwhm = FWHM_FACTOR * sigma * np.abs(disp)
+                    resolving_power = wave / fwhm
+                    accepted &= (
+                        np.isfinite(fwhm) & np.isfinite(resolving_power)
+                        & (fwhm > 0) & (resolving_power > 0)
+                    )
+                    chosen = np.flatnonzero(accepted)
+                    file_path = str(path.relative_to(ROOT))
+
+                    for idx in chosen:
+                        measurements.append({
+                            "science_dp_id": TARGET_DP_ID if is_target else "",
+                            "science_raw_name": link.get("science_raw_name", science),
+                            "science_date_obs": link.get("science_date_obs", ""),
+                            "arc_raw_name": link.get("arc_raw_name", ""),
+                            "arc_date_obs": link.get("arc_date_obs", ""),
+                            "arc_mjd_obs": link.get("arc_mjd_obs", ""),
+                            "chip": chip,
+                            "window": f"WIN{window}",
+                            "line_table_category": cat,
+                            "line_table_file": file_path,
+                            "hdu_index": hdu_index,
+                            "row_index": int(idx),
+                            "order": float(data[cols["order"]][idx]) if "order" in cols else None,
+                            "abs_order": float(data[cols["absorder"]][idx]) if "absorder" in cols else None,
+                            "wavec_A": float(wave[idx]),
+                            "xwidth_sigma_pixels": float(sigma[idx]),
+                            "local_dispersion_A_per_pixel": float(abs(disp[idx])),
+                            "fwhm_A": float(fwhm[idx]),
+                            "resolving_power_R": float(resolving_power[idx]),
+                            "nlinsol": float(nlinsol[idx]) if np.isfinite(nlinsol[idx]) else None,
+                            "select": float(select[idx]) if np.isfinite(select[idx]) else None,
+                            "pipeline_resol": float(direct_r[idx]) if np.isfinite(direct_r[idx]) else None,
+                            "mode": link.get("mode", ""),
+                            "grating1_encoder": link.get("grating1_encoder", ""),
+                            "grating2_encoder": link.get("grating2_encoder", ""),
+                            "binx": link.get("binx", ""),
+                            "biny": link.get("biny", ""),
+                            "slit": link.get("slit", ""),
+                        })
+
+                    r = resolving_power[accepted]
+                    f = fwhm[accepted]
+                    w = wave[accepted]
+                    summaries.append({
+                        "science_dp_id": TARGET_DP_ID if is_target else "",
+                        "science_raw_name": link.get("science_raw_name", science),
+                        "science_date_obs": link.get("science_date_obs", ""),
+                        "arc_raw_name": link.get("arc_raw_name", ""),
+                        "arc_date_obs": link.get("arc_date_obs", ""),
+                        "chip": chip,
+                        "window": f"WIN{window}",
+                        "line_table_category": cat,
+                        "line_table_file": file_path,
+                        "hdu_index": hdu_index,
+                        "total_rows": int(n),
+                        "accepted_rows": int(np.count_nonzero(accepted)),
+                        "identified_rows_select_1": int(np.count_nonzero(valid & (select == 1))),
+                        "selection_rule": selection,
+                        "wavelength_min_A": float(np.min(w)) if w.size else None,
+                        "wavelength_max_A": float(np.max(w)) if w.size else None,
+                        "median_R": float(np.median(r)) if r.size else None,
+                        "p16_R": float(np.percentile(r, 16)) if r.size else None,
+                        "p84_R": float(np.percentile(r, 84)) if r.size else None,
+                        "median_FWHM_A": float(np.median(f)) if f.size else None,
+                        "median_pipeline_resol": float(np.nanmedian(direct_r[accepted])) if np.any(accepted & np.isfinite(direct_r)) else None,
+                    })
+                    if r.size:
+                        wave_bin = np.floor(w / BIN_WIDTH_A).astype(int)
+                        for b in sorted(set(wave_bin.tolist())):
+                            in_bin = wave_bin == b
+                            bins_out.append({
+                                "science_dp_id": TARGET_DP_ID if is_target else "",
+                                "science_raw_name": link.get("science_raw_name", science),
+                                "science_date_obs": link.get("science_date_obs", ""),
+                                "arc_raw_name": link.get("arc_raw_name", ""),
+                                "chip": chip,
+                                "window": f"WIN{window}",
+                                "line_table_file": file_path,
+                                "wavelength_min_A": float(b * BIN_WIDTH_A),
+                                "wavelength_max_A": float((b + 1) * BIN_WIDTH_A),
+                                "n_lines": int(np.count_nonzero(in_bin)),
+                                "median_R": float(np.median(r[in_bin])),
+                                "median_FWHM_A": float(np.median(f[in_bin])),
+                            })
+        except Exception as exc:
+            summaries.append({
+                "science_raw_name": science,
+                "chip": chip,
+                "line_table_file": str(path.relative_to(ROOT)),
+                "error": repr(exc),
+            })
+
+    measurement_csv = OUT / "archived_line_width_measurements.csv"
+    summary_csv = OUT / "archived_line_table_summary.csv"
+    bins_csv = OUT / "wavelength_binned_R_50A.csv"
+    write_csv(measurement_csv, measurements, ["science_raw_name", "chip", "window", "wavec_A", "fwhm_A", "resolving_power_R"])
+    write_csv(summary_csv, summaries, ["science_raw_name", "chip", "window", "median_R", "accepted_rows"])
+    write_csv(bins_csv, bins_out, ["science_raw_name", "chip", "window", "wavelength_min_A", "wavelength_max_A", "n_lines", "median_R"])
+
+    target_summary = [
+        row for row in summaries
+        if row.get("science_date_obs") == TARGET_DATE
+        and row.get("science_raw_name", "").lower() == TARGET_RAW_NAME.lower()
+        and row.get("window") == "WIN2"
+        and row.get("median_R") is not None
+    ]
+    target_bins = [
+        row for row in bins_out
+        if row.get("science_date_obs") == TARGET_DATE
+        and row.get("science_raw_name", "").lower() == TARGET_RAW_NAME.lower()
+        and row.get("window") == "WIN2"
+    ]
+    target = {
+        "status": "complete",
+        "source": "SQUAD DR1 original Reduction ancillary archive; ESO ADP.2019-03-12T05:26:43.870",
+        "science_dp_id": TARGET_DP_ID,
+        "science_raw_name": TARGET_RAW_NAME,
+        "science_date_obs": TARGET_DATE,
+        "optimum_extraction_window": "WIN2",
+        "target_WIN2_line_table_summaries": target_summary,
+        "target_WIN2_wavelength_binned_R_50A": target_bins,
+        "total_wpol_files": len(wpol_files),
+        "line_table_windows_analysed": len(summaries),
+        "accepted_line_measurements": len(measurements),
+        "outputs": {
+            "line_measurements_csv": str(measurement_csv.relative_to(ROOT)),
+            "file_summary_csv": str(summary_csv.relative_to(ROOT)),
+            "wavelength_binned_R_csv": str(bins_csv.relative_to(ROOT)),
+        },
+        "scientific_limits": [
+            "The SQUAD line tables are linked to the science exposure through the archived WCALIB_SCIENCE raw-input headers.",
+            "The linked ThAr internal filename and observation time are preserved from the matching LINE_TABLE product; this is distinct from later CalSelector Raw2Raw associations.",
+            "FWHM and R are Gaussian-equivalent arc-line diagnostics from the original per-exposure reduction, not the full non-Gaussian LSF kernel.",
+            "The final multi-exposure coadd response still requires treatment of extraction, resampling, coaddition weights and independent validation.",
+        ],
+    }
+    (OUT / "target_exposure_original_lsf_summary.json").write_text(
+        json.dumps(target, indent=2, allow_nan=False), encoding="utf-8"
+    )
+    print("SQUAD_ORIGINAL_LINE_TABLE_ANALYSIS=" + json.dumps({
+        "status": "complete",
+        "target_science_dp_id": TARGET_DP_ID,
+        "total_wpol_files": len(wpol_files),
+        "line_table_windows_analysed": len(summaries),
+        "accepted_line_measurements": len(measurements),
+        "target_WIN2_summaries": target_summary,
+        "target_WIN2_50A_bins": target_bins,
+    }, allow_nan=False), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
