@@ -4,7 +4,7 @@
 
 The SQUAD fitting prototype currently approximates the UVES line-spread function (LSF) with a Gaussian derived from a single nominal resolving-power value. This experiment traces the Phase-3 coadds back to their contributing raw science exposures, retrieves their associated UVES calibration records, and investigates whether line-by-line arc-lamp widths can support a wavelength-dependent instrumental-resolution model.
 
-ESO's UVES calibration documentation describes the dynamic \`LINE_TABLE\` product produced by \`uves_cal_wavecal\`. The line table has three extraction-window extensions (\`WIN1\`, \`WIN2\`, \`WIN3\`); the optimum-extraction path uses \`WIN2\`. The line-table measurements include line wavelength (\`WaveC\`), fitted Gaussian sigma (\`XWidth\`, detector pixels), local dispersion (\`Pixel\`, Å/pixel), and a selection flag (\`Select\`). A Gaussian-equivalent resolving power can be estimated from
+ESO's UVES calibration documentation describes the dynamic \`LINE_TABLE\` product produced by \`uves_cal_wavecal\`. The line table has three extraction-window extensions (\`WIN1\`, \`WIN2\`, \`WIN3\`); the optimum-extraction path uses \`WIN2\`. The line-table measurements include line wavelength (\`WaveC\`), fitted Gaussian sigma (\`XWidth\`, detector pixels), local dispersion (\`Pixel\`, Å/pixel), an identification flag (\`Select\`), and an accepted-fit flag (\`NLinSol\`). The parser prioritizes \`NLinSol=1\` for the resolution sample; it falls back to \`Select=1\` only when \`NLinSol\` is absent. A Gaussian-equivalent resolving power can be estimated from
 
 \[
   \mathrm{FWHM}_{\mathring{A}} =
