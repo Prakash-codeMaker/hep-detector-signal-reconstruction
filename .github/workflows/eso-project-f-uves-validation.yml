@@ -25,21 +25,11 @@ jobs:
           python - <<'PY'
           import csv, io, json, os, urllib.parse, urllib.request
 
-          query = """
-          SELECT TOP 50 target_name, dataproduct_type, collection, instrument_name,
-                 s_ra, s_dec, s_resolution, em_min, em_max, t_exptime,
-                 access_url, obs_publisher_did
-          FROM ivoa.ObsCore
-          WHERE instrument_name = 'UVES'
-            AND CONTAINS(
-              POINT('ICRS', s_ra, s_dec),
-              CIRCLE('ICRS', 7.5984167, -18.3322222, 0.005)
-            ) = 1
-          """
+          query = "SELECT TOP 5 * FROM ivoa.ObsCore"
           fields = {
               "REQUEST": "doQuery",
               "LANG": "ADQL",
-              "FORMAT": "csv",
+              "FORMAT": "text",
               "MAXREC": "50",
               "QUERY": " ".join(query.split()),
           }
@@ -51,9 +41,14 @@ jobs:
                        "User-Agent": "ESO-Project-F-reproducible-research/1.0"},
               method="POST",
           )
-          with urllib.request.urlopen(req, timeout=90) as response:
-              payload = response.read().decode("utf-8", "replace")
-              print("HTTP_STATUS=" + str(response.status))
+          try:
+              with urllib.request.urlopen(req, timeout=90) as response:
+                  payload = response.read().decode("utf-8", "replace")
+                  print("HTTP_STATUS=" + str(response.status))
+          except urllib.error.HTTPError as exc:
+              print("ESO_TAP_HTTP_ERROR=" + str(exc.code))
+              print(exc.read().decode("utf-8", "replace")[:10000])
+              raise
           print("ESO_TAP_RESPONSE_BEGIN")
           print(payload[:30000])
           print("ESO_TAP_RESPONSE_END")
