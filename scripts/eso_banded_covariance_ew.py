@@ -53,14 +53,13 @@ def get_spectrum(sample):
  order=np.argsort(w)
  return w[order],f[order],e[order],ok[order],R,path
 
-def polyfit_covariance(wave,flux,error,valid):
- products=[[] for _ in range(MAX_LAG)]
- pair_counts=[0]*MAX_LAG
+def polyfit_covariance(wave,flux,error,valid,block_size=BLOCK,max_lag=MAX_LAG,lag_shrink=0.8):
+ products=[[] for _ in range(max_lag)]
+ pair_counts=[0]*max_lag
  block_reports=[]
- nblocks=(len(wave)+BLOCK-1)//BLOCK
+ nblocks=(len(wave)+block_size-1)//block_size
  for bi in range(nblocks):
-  lo=bi*BLOCK; hi=min(len(wave),(bi+1)*BLOCK)
-  ix=np.arange(lo,hi)
+  lo=bi*block_size; hi=min(len(wave),(bi+1)*block_size)
   g=valid[lo:hi]
   if g.sum()<0.85*(hi-lo): continue
   x=wave[lo:hi]; f=flux[lo:hi]; e=error[lo:hi]
@@ -77,19 +76,15 @@ def polyfit_covariance(wave,flux,error,valid):
    med=float(np.median(r[good]))
    scat=float(1.4826*np.median(np.abs(r[good]-med)))
    thresh=max(3.0,3.5*scat)
-   new= g & (np.abs(r-med)<thresh)
+   new=g&(np.abs(r-med)<thresh)
    if np.array_equal(new,good): break
    good=new
   if coeff is None or good.sum()<100: continue
   cont=np.polyval(coeff,t)
   r=(f-cont)/e
   r=r-float(np.median(r[good]))
-  # Winsorize isolated outliers without changing the continuum fit.
   r=np.clip(r,-4.0,4.0)
-  var=float(np.mean(r[good]**2))
-  if not np.isfinite(var) or var<=0: continue
-  # ACF pairs are only taken when both original pixels are valid and retained.
-  for lag in range(1,MAX_LAG+1):
+  for lag in range(1,max_lag+1):
    pair=good[:-lag]&good[lag:]
    if pair.sum()<40: continue
    x1=r[:-lag][pair]; x2=r[lag:][pair]
@@ -101,31 +96,19 @@ def polyfit_covariance(wave,flux,error,valid):
    "accepted_residual_pixels":int(good.sum()),
    "normalized_residual_robust_sigma":scat,
   })
- rhos=[]
- for i in range(MAX_LAG):
-  rho=float(np.mean(products[i])) if products[i] else None
-  # Correlations are in ERR-normalized residual units; divide by pooled residual
-  # variance to form a correlation coefficient.
-  if rho is not None:
-   # Estimate the average zero-lag variance from accepted residuals in blocks.
-   # A later shrinkage step keeps high-lag estimates from dominating.
-   pass
-  rhos.append(rho)
- # Pool zero-lag variance over the accepted blocks by re-reading the same blocks.
- # The residual standard deviation is close to one only when the formal ERR is calibrated.
+ rhos=[float(np.mean(p)) if p else None for p in products]
  residual_scales=[x["normalized_residual_robust_sigma"] for x in block_reports]
- # Use robust sigma squared as the standardizing variance; keep covariance in units of ERR.
  scale2=float(np.median(np.square(residual_scales))) if residual_scales else 1.0
  cov_rho=[(x/scale2 if x is not None else None) for x in rhos]
- # Mild shrinkage of the noisiest lag estimates to stabilize a short banded Toeplitz model.
- cov_rho=[(x*0.8**(i+1) if x is not None else None) for i,x in enumerate(cov_rho)]
+ cov_rho=[(x*lag_shrink**(i+1) if x is not None else None) for i,x in enumerate(cov_rho)]
  return {
-  "block_size_pixels":BLOCK,"accepted_blocks":len(block_reports),
+  "block_size_pixels":block_size,"lag_shrink_base":lag_shrink,
+  "accepted_blocks":len(block_reports),
   "continuum_block_reports":block_reports,
   "residual_scale_median":float(np.median(residual_scales)) if residual_scales else None,
   "acf_pair_counts":pair_counts,
   "rho_lags_1_to_8_shrunk":cov_rho,
-  "method":"Weighted quadratic continuum per selected 800-pixel block, iterative 3.5-sigma clipping, standardized residual ACF pooled within blocks; 20% geometric lag shrinkage. Approximate stationary banded covariance, not a delivered ESO covariance matrix."
+  "method":"Weighted quadratic continuum per selected block, iterative 3.5-sigma clipping, standardized residual ACF pooled within blocks; geometric lag shrinkage. Approximate stationary banded covariance, not an official ESO covariance matrix."
  }
 
 def tri_weights(x):
@@ -162,60 +145,94 @@ def ew_errors(wave,flux,error,valid,z,rest,other_rest,line_index,rhos,half=300):
  }
 
 def main():
- line_rows=[]; target_rows=[]
+ settings=[(400,0.6),(400,0.8),(400,1.0),
+           (800,0.6),(800,0.8),(800,1.0),
+           (1200,0.6),(1200,0.8),(1200,1.0)]
+ all_line_rows=[]; all_system_rows=[]; noise_rows=[]
  for sample in SAMPLES:
-  print("COVARIANCE",sample["target"],flush=True)
+  print("COVARIANCE_SENSITIVITY",sample["target"],flush=True)
   wave,flux,err,valid,R,path=get_spectrum(sample)
-  noise=polyfit_covariance(wave,flux,err,valid)
-  acf=noise["rho_lags_1_to_8_shrunk"]
-  for z in sample["systems"]:
-   for ion,restlines in IONS.items():
-    pair=[]
-    for j,rest in enumerate(restlines):
-     row=ew_errors(wave,flux,err,valid,z,rest,restlines[1-j],j,acf)
-     row.update({"target":sample["target"],"z_abs":z,"ion":ion,
-                 "rest_wavelength_A":rest})
-     pair.append(row); line_rows.append(row)
-    if len(pair)==2 and all("banded_covariance_ERR_A" in r for r in pair):
-     target_rows.append({
-      "target":sample["target"],"z_abs":z,"ion":ion,
-      "EW1_A":pair[0]["EW_rest_A"],"EW2_A":pair[1]["EW_rest_A"],
-      "diag_err1_A":pair[0]["diagonal_ERR_A"],"diag_err2_A":pair[1]["diagonal_ERR_A"],
-      "banded_err1_A":pair[0]["banded_covariance_ERR_A"],"banded_err2_A":pair[1]["banded_covariance_ERR_A"],
-      "err_factor1":pair[0]["banded_to_diagonal_error_factor"],
-      "err_factor2":pair[1]["banded_to_diagonal_error_factor"],
-      "diag_snr1":pair[0]["EW_over_diagonal_error"],"diag_snr2":pair[1]["EW_over_diagonal_error"],
-      "banded_snr1":pair[0]["EW_over_banded_covariance_error"],"banded_snr2":pair[1]["EW_over_banded_covariance_error"],
-      "EW_ratio":pair[0]["EW_rest_A"]/pair[1]["EW_rest_A"] if pair[1]["EW_rest_A"]!=0 else None,
-     })
-  target_rows_noise={"target":sample["target"],"dp_id":sample["dp_id"],
-   "pixels":int(len(wave)),"valid_pixels":int(valid.sum()),
-   "median_ERR":float(np.median(err[valid])),
-   "R":R,"acf_rho":acf,"noise":noise}
-  (OUT/(sample["target"]+"_noise.json")).write_text(json.dumps(target_rows_noise,indent=2,allow_nan=False))
- with (OUT/"line_error_comparison.csv").open("w",newline="") as f:
-  w=csv.DictWriter(f,fieldnames=list(line_rows[0].keys()));w.writeheader();w.writerows(line_rows)
- with (OUT/"system_error_comparison.csv").open("w",newline="") as f:
-  w=csv.DictWriter(f,fieldnames=list(target_rows[0].keys()));w.writeheader();w.writerows(target_rows)
+  for block_size,shrink in settings:
+   noise=polyfit_covariance(wave,flux,err,valid,block_size=block_size,
+                            max_lag=MAX_LAG,lag_shrink=shrink)
+   acf=noise["rho_lags_1_to_8_shrunk"]
+   factors=[]
+   for z in sample["systems"]:
+    for ion,restlines in IONS.items():
+     pair=[]
+     for j,rest in enumerate(restlines):
+      row=ew_errors(wave,flux,err,valid,z,rest,restlines[1-j],j,acf)
+      row.update({"target":sample["target"],"z_abs":z,"ion":ion,
+                  "rest_wavelength_A":rest,"block_size_pixels":block_size,
+                  "lag_shrink_base":shrink,"accepted_covariance_blocks":noise["accepted_blocks"]})
+      pair.append(row); all_line_rows.append(row)
+      if row.get("banded_to_diagonal_error_factor") is not None:
+       factors.append(row["banded_to_diagonal_error_factor"])
+     if len(pair)==2 and all("banded_covariance_ERR_A" in r for r in pair):
+      all_system_rows.append({
+       "target":sample["target"],"z_abs":z,"ion":ion,
+       "block_size_pixels":block_size,"lag_shrink_base":shrink,
+       "EW1_A":pair[0]["EW_rest_A"],"EW2_A":pair[1]["EW_rest_A"],
+       "diag_err1_A":pair[0]["diagonal_ERR_A"],"diag_err2_A":pair[1]["diagonal_ERR_A"],
+       "banded_err1_A":pair[0]["banded_covariance_ERR_A"],"banded_err2_A":pair[1]["banded_covariance_ERR_A"],
+       "err_factor1":pair[0]["banded_to_diagonal_error_factor"],
+       "err_factor2":pair[1]["banded_to_diagonal_error_factor"],
+       "diag_snr1":pair[0]["EW_over_diagonal_error"],"diag_snr2":pair[1]["EW_over_diagonal_error"],
+       "banded_snr1":pair[0]["EW_over_banded_covariance_error"],"banded_snr2":pair[1]["EW_over_banded_covariance_error"],
+       "EW_ratio":pair[0]["EW_rest_A"]/pair[1]["EW_rest_A"] if pair[1]["EW_rest_A"]!=0 else None,
+      })
+   noise_rows.append({
+    "target":sample["target"],"block_size_pixels":block_size,
+    "lag_shrink_base":shrink,"accepted_blocks":noise["accepted_blocks"],
+    "residual_scale_median":noise["residual_scale_median"],
+    "rho_lags_1_to_8":acf,
+    "median_EW_error_factor":float(np.median(factors)) if factors else None
+   })
+ settings_summary=[]
+ for block_size,shrink in settings:
+  q=[r["banded_to_diagonal_error_factor"] for r in all_line_rows
+     if r["block_size_pixels"]==block_size and r["lag_shrink_base"]==shrink
+     and r.get("banded_to_diagonal_error_factor") is not None]
+  entry={"block_size_pixels":block_size,"lag_shrink_base":shrink,
+         "median_error_factor":float(np.median(q)) if q else None,
+         "min_error_factor":float(np.min(q)) if q else None,
+         "max_error_factor":float(np.max(q)) if q else None}
+  for ion in IONS:
+   qi=[r["banded_to_diagonal_error_factor"] for r in all_line_rows
+       if r["ion"]==ion and r["block_size_pixels"]==block_size and
+       r["lag_shrink_base"]==shrink and r.get("banded_to_diagonal_error_factor") is not None]
+   entry[ion+"_median_error_factor"]=float(np.median(qi)) if qi else None
+  settings_summary.append(entry)
+ with (OUT/"sensitivity_line_error_comparison.csv").open("w",newline="") as f:
+  w=csv.DictWriter(f,fieldnames=list(all_line_rows[0].keys()));w.writeheader();w.writerows(all_line_rows)
+ with (OUT/"sensitivity_system_error_comparison.csv").open("w",newline="") as f:
+  w=csv.DictWriter(f,fieldnames=list(all_system_rows[0].keys()));w.writeheader();w.writerows(all_system_rows)
+ with (OUT/"sensitivity_noise_parameters.csv").open("w",newline="") as f:
+  w=csv.DictWriter(f,fieldnames=list(noise_rows[0].keys()));w.writeheader();w.writerows(noise_rows)
  summary={
-  "title":"Banded continuum-residual covariance diagnostic for SQUAD equivalent widths",
-  "scope":"Six UVES SQUAD DR1 sightlines, seven catalogue DLA systems, C IV and Mg II doublets.",
-  "noise_model":"Approximate stationary banded covariance estimated from continuum-like spectral blocks after weighted quadratic detrending and clipping.",
-  "line_measurements":len(line_rows),"doublet_system_measurements":len(target_rows),
-  "median_banded_to_diagonal_error_factor":float(np.median([
-   r["banded_to_diagonal_error_factor"] for r in line_rows
-   if r.get("banded_to_diagonal_error_factor") is not None])),
-  "caveats":[
-   "This is an exploratory estimate, not an official covariance matrix or validated GLS uncertainty.",
-   "Continuum-like windows may contain unrecognized lines/telluric features; weighted polynomial detrending and clipping can bias the residual ACF.",
-   "A stationary ACF estimated from separated continuum regions is applied to absorber windows; local noise may differ.",
-   "Lag shrinkage is a stabilization choice and must be sensitivity-tested.",
-   "The product formal ERR is still the per-pixel scale. No covariance information is assumed to be supplied by the Phase-3 product."
+  "title":"Sensitivity test for the exploratory banded SQUAD covariance estimate",
+  "scope":"Six UVES SQUAD DR1 sightlines, seven catalogue DLA systems, both C IV and Mg II doublets; 9 covariance settings.",
+  "settings":settings_summary,
+  "sensitivity_range_over_all_settings":[
+    min(x["median_error_factor"] for x in settings_summary if x["median_error_factor"] is not None),
+    max(x["median_error_factor"] for x in settings_summary if x["median_error_factor"] is not None)
   ],
-  "files":["line_error_comparison.csv","system_error_comparison.csv","*_noise.json"]
+  "median_factor_by_block_size":{
+   str(b):float(np.median([x["median_error_factor"] for x in settings_summary if x["block_size_pixels"]==b]))
+   for b in (400,800,1200)
+  },
+  "median_factor_by_lag_shrink":{
+   str(sh):float(np.median([x["median_error_factor"] for x in settings_summary if x["lag_shrink_base"]==sh]))
+   for sh in (0.6,0.8,1.0)
+  },
+  "caveats":[
+   "This remains an exploratory stationary banded covariance approximation, not a validated GLS uncertainty or an official ESO covariance product.",
+   "Continuum-window selection, quadratic detrending, clipping and lag shrinkage are heuristic; the parameter-grid spread is only a sensitivity check.",
+   "A wavelength-dependent or non-stationary noise model may be required; the empirical ACF in continuum regions may not describe absorption regions."
+  ]
  }
- (OUT/"covariance_summary.json").write_text(json.dumps(summary,indent=2,allow_nan=False))
- print("BANDED_COVARIANCE_SUMMARY="+json.dumps(summary,indent=2),flush=True)
- print("SYSTEM_ERROR_COMPARISON="+json.dumps(target_rows,indent=2),flush=True)
+ (OUT/"covariance_sensitivity_summary.json").write_text(json.dumps(summary,indent=2,allow_nan=False))
+ print("COVARIANCE_SENSITIVITY_SUMMARY="+json.dumps(summary,indent=2),flush=True)
+ print("SENSITIVITY_ROWS",len(all_system_rows),flush=True)
 
 if __name__=="__main__": main()
