@@ -18,7 +18,10 @@ import numpy as np
 from astropy.io import fits
 
 ROOT = Path.cwd()
-REDUCTION_ROOT = ROOT / "squad_archive_probe/reduction_extract/reduction/J003023-181956"
+REDUCTION_ROOT_CANDIDATES = (
+    ROOT / "squad_archive_probe/reduction_extract/reduction/J003023-181956",
+    ROOT / "reduction_extract/reduction/J003023-181956",
+)
 OUT = ROOT / "squad_archive_probe/lsf_analysis"
 TARGET_DATE = "2011-11-04T00:36:20.079"
 TARGET_DP_ID = "UVES.2011-11-04T00:36:20.079"
@@ -145,10 +148,19 @@ def write_csv(path: Path, rows: list[dict[str, Any]], fallback_fields: list[str]
 
 
 def main() -> int:
-    if not REDUCTION_ROOT.exists():
-        raise FileNotFoundError(f"Missing SQUAD extraction: {REDUCTION_ROOT}")
+    reduction_root = next((p for p in REDUCTION_ROOT_CANDIDATES if p.exists()), None)
+    if reduction_root is None:
+        discovered = list(ROOT.glob("**/reduction_extract/reduction/J003023-181956"))
+        reduction_root = discovered[0] if discovered else None
+    if reduction_root is None:
+        raise FileNotFoundError(
+            "Could not locate extracted SQUAD reduction folder; checked "
+            + ", ".join(str(p) for p in REDUCTION_ROOT_CANDIDATES)
+        )
     OUT.mkdir(parents=True, exist_ok=True)
 
+    global REDUCTION_ROOT
+    REDUCTION_ROOT = reduction_root
     links = load_science_arc_links()
     wpol_files = sorted(REDUCTION_ROOT.rglob("wpol_*.fits"))
     measurements: list[dict[str, Any]] = []
