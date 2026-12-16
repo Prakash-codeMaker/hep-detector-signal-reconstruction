@@ -198,7 +198,7 @@ jobs:
 
   squad-line-table-analysis:
     if: contains(github.event.head_commit.message, '[run-squad-line-analysis]')
-    needs: [squad-archive-probe, uves-lsf-inventory]
+    needs: [squad-archive-probe]
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     steps:
@@ -215,11 +215,11 @@ jobs:
           run-id: ${{ github.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: .
-      - name: Download provenance inventory from this run
+      - name: Download verified SQUAD provenance inventory
         uses: actions/download-artifact@v4
         with:
           name: eso-uves-squad-lsf-calibration-inventory
-          run-id: ${{ github.run_id }}
+          run-id: 49850757734
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: .
       - name: Extract original WIN2 line widths and all exposure-chip LSF diagnostics
