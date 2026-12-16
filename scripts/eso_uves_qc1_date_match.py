@@ -63,9 +63,8 @@ def clean_id(value) -> str:
 def phase3_provenance(dp_id: str, target: str):
     path = DATA / f"{target}.fits"
     if not path.exists() or path.stat().st_size < 100_000:
-        fetch(PHASE3_URL.format(dp_id=dp_id), timeout=180)
-        # Save via explicit second request so this function never writes a partial file.
-        path.write_bytes(fetch(PHASE3_URL.format(dp_id=dp_id), timeout=180))
+        payload = fetch(PHASE3_URL.format(dp_id=dp_id), timeout=180)
+        path.write_bytes(payload)
 
     identifiers = []
     header_inventory = []
