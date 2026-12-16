@@ -108,10 +108,12 @@ def main():
 
         if high_precision:
             match_class = "timestamp_chip_coincident"
-        elif chosen and delta <= 60.0:
-            match_class = "within_60_seconds_chip_compatible"
-        elif chosen and delta <= 300.0:
-            match_class = "within_5_minutes_chip_compatible"
+        elif chosen and precision_s <= 0.1 and delta <= 300.0:
+            match_class = "precision_resolved_within_5_minutes_chip_compatible"
+        elif chosen and precision_s > 0.1 and delta <= 60.0:
+            match_class = "coarse_mjd_nominal_under_60_seconds_chip_compatible"
+        elif chosen and precision_s > 0.1 and delta <= 300.0:
+            match_class = "coarse_mjd_nominal_within_5_minutes_chip_compatible"
         elif chosen:
             match_class = "same_date_chip_compatible_only"
         elif any_day:
@@ -170,9 +172,11 @@ def main():
         "criteria": {
             "blue_raw_arc_categories": "QC1 chip B",
             "red_raw_arc_categories": "QC1 chip L or U",
-            "timestamp_chip_coincident": "absolute DP.ID timestamp–MJD difference <= 0.02 seconds and QC1 MJD quantization <= 0.1 seconds",
-            "within_60_seconds_chip_compatible": "same MJD UTC date and expected chip, absolute time difference <= 60 seconds, but not meeting the high-precision coincidence criterion",
-            "within_5_minutes_chip_compatible": "same MJD UTC date and expected chip, absolute time difference <= 300 seconds, but not in the tighter classes",
+            "timestamp_chip_coincident": "absolute DP.ID timestamp–MJD difference <= 0.02 seconds and printed-MJD quantization step <= 0.1 seconds",
+            "precision_resolved_within_5_minutes_chip_compatible": "0.02 < absolute time difference <= 300 seconds, with printed-MJD quantization step <= 0.1 seconds",
+            "coarse_mjd_nominal_under_60_seconds_chip_compatible": "reported MJD central-value difference <= 60 seconds but printed-MJD quantization step > 0.1 seconds; this is not sub-minute-resolved",
+            "coarse_mjd_nominal_within_5_minutes_chip_compatible": "reported MJD central-value difference <= 300 seconds but printed-MJD quantization step > 0.1 seconds; nominal proximity only",
+            "same_date_chip_compatible_only": "same MJD-derived UTC date and expected chip, but reported timestamp difference > 300 seconds",
         },
         "interpretation": (
             "A high-precision timestamp/chip coincidence is strong evidence that the QC1 row describes "
@@ -181,7 +185,8 @@ def main():
             "matches only. QC1 civil_date is retained as a label, but matching uses the UTC date derived from MJD."
         ),
         "limitations": [
-            "QC1 MJD rows reported to three decimal places have about 86.4 seconds of quantization and cannot establish sub-minute identity.",
+            "Timestamp quantization is inferred from the number of decimal places in the exported MJD value; it is a reporting-resolution estimate, not a formal QC1 uncertainty.",
+            "QC1 MJD values reported to three decimal places have an 86.4-second step and cannot establish sub-minute identity. Coarse nominal time differences are labeled separately.",
             "The category-to-chip mapping uses the raw exposure arm (blue to B; red to L/U); the association CSV does not expose the full raw arc setup.",
             "QC1 resolving power/FWHM are arc-lamp diagnostics, not the effective extracted/coadded SQUAD science LSF.",
             "A timestamp coincidence associates a QC1 measurement with an observation time; it does not establish that the arc was the only or exact calibration product used by the science reduction.",
