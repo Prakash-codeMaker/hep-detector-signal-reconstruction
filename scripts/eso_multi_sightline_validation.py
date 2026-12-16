@@ -25,8 +25,8 @@ OUT.mkdir(exist_ok=True)
 SAMPLES = [
     {"target":"J000149-015939", "dp_id":"ADP.2019-03-12T05:26:43.817",
      "zem":2.815, "systems":[
-         {"zabs":2.095, "logNHI":20.65, "sigma_logNHI":0.10},
-         {"zabs":2.154, "logNHI":20.30, "sigma_logNHI":0.10}]},
+         {"zabs":2.095, "logNHI":20.6, "sigma_logNHI":0.10},
+         {"zabs":2.154, "logNHI":20.3, "sigma_logNHI":0.10}]},
     {"target":"J000815-095854", "dp_id":"ADP.2019-03-12T05:26:43.832",
      "zem":1.955, "systems":[
          {"zabs":1.768, "logNHI":20.85, "sigma_logNHI":0.15}]},
