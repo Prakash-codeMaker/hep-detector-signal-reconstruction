@@ -191,16 +191,28 @@ def write_csv(path: Path, rows: list[dict[str, Any]], fallback_fields: list[str]
 
 
 def main() -> int:
-    reduction_roots = sorted(
-        p for p in REDUCTION_SEARCH_ROOT.glob("**/reduction/J*") if p.is_dir()
-    )
+    expected_targets = ["J000149-015939", "J003023-181956", "J010516-184642"]
+    reduction_roots: list[Path] = []
+    for target_name in expected_targets:
+        candidates = [
+            REDUCTION_SEARCH_ROOT / target_name,
+            REDUCTION_SEARCH_ROOT / "reduction" / target_name,
+            ROOT / "reduction_extract" / "reduction" / target_name,
+        ]
+        for candidate in candidates:
+            if candidate.is_dir() and any(candidate.rglob("wpol_*.fits")):
+                reduction_roots.append(candidate)
+                break
     if not reduction_roots:
-        reduction_roots = sorted(
-            p for p in ROOT.glob("**/reduction_extract/**/reduction/J*") if p.is_dir()
-        )
+        # Last-resort discovery: select the highest target-specific directory
+        # that contains WPol FITS tables, not a hard-coded tar directory layout.
+        for wpol in REDUCTION_SEARCH_ROOT.rglob("wpol_*.fits"):
+            candidate = wpol.parents[2]
+            if candidate.is_dir() and candidate not in reduction_roots:
+                reduction_roots.append(candidate)
     if not reduction_roots:
         raise FileNotFoundError(
-            f"Could not locate extracted SQUAD reduction roots beneath {REDUCTION_SEARCH_ROOT}"
+            f"Could not locate extracted SQUAD WPol tables beneath {REDUCTION_SEARCH_ROOT}"
         )
     OUT.mkdir(parents=True, exist_ok=True)
 
