@@ -1,0 +1,27 @@
+name: ESO SQUAD DLA target product resolver
+
+on:
+  push:
+    branches:
+      - eso-project-f-voigt-fit
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Query ESO public TAP archive
+        run: python scripts/eso_squad_dla_target_resolver.py
+      - name: Upload resolved product metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: eso-squad-dla-target-product-map
+          path: squad_target_products.json
+          retention-days: 7
