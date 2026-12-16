@@ -89,7 +89,7 @@ for ion, rests in LINES.items():
             mm = m & valid & np.isfinite(flux)
             if mm.sum() < 3:
                 return {"n": int(mm.sum()), "EW_rest_A": None}
-            ew = float(np.trapezoid(1 - flux[mm], wave[mm]) / (1 + Z))
+            ew = float(np.trapz(1 - flux[mm], wave[mm]) / (1 + Z))
             return {"n": int(mm.sum()), "EW_rest_A": ew,
                     "median_flux": float(np.nanmedian(flux[mm]))}
         ion_report.append({
