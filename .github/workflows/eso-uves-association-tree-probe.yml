@@ -1,0 +1,30 @@
+name: UVES CalSelector association-tree and raw-input probe
+
+on:
+  push:
+    branches:
+      - eso-project-f-uves-lsf
+    paths:
+      - "scripts/eso_uves_calselector_tree_probe.py"
+      - ".github/workflows/eso-uves-association-tree-probe.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  association-tree-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Fetch authoritative CalSelector association tree and representative BLUE calibration inputs
+        run: python scripts/eso_uves_calselector_tree_probe.py
+      - name: Upload association tree and raw calibration inputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: eso-uves-calselector-tree-and-raw-inputs
+          path: uves_association_probe/
+          retention-days: 14
