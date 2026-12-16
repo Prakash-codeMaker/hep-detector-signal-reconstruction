@@ -36,7 +36,7 @@ def query_for(pattern: str):
 
 def main():
     all_results = {"catalogue": "Murphy et al. 2019, SQUAD DR1 Table 3",
-                   "targets": [], "notes": [
+                   "targets": [], "collection_spectra_long_red": [], "notes": [
         "DLA parameters are transcribed from the published catalogue.",
         "This step resolves ESO products only; a DLA in Table 3 is not by itself proof that both metal doublets are covered.",
     ]}
@@ -60,6 +60,28 @@ def main():
                 for r in matched
             ),
         })
+    # Query the whole SQUAD DR1 collection once to find further spectra with
+    # enough red coverage for Mg II at the published absorber redshifts.
+    adql = ("SELECT TOP 1000 " + FIELDS +
+            " FROM ivoa.ObsCore WHERE obs_collection='UVES_SQUAD' "
+            "AND dataproduct_type='spectrum'")
+    params = urllib.parse.urlencode({
+        "REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "QUERY": adql
+    })
+    req = urllib.request.Request(BASE + "?" + params,
+        headers={"User-Agent": "ESO-SQUAD-reproducibility/1.0"})
+    with urllib.request.urlopen(req, timeout=90) as response:
+        all_rows = list(csv.DictReader(io.StringIO(
+            response.read().decode("utf-8", "replace"))))
+    for row in all_rows:
+        try:
+            lo, hi = float(row["em_min"])*1e10, float(row["em_max"])*1e10
+        except (TypeError, ValueError, KeyError):
+            continue
+        if hi >= 8500:
+            all_results["collection_spectra_long_red"].append({
+                **row, "em_min_A": lo, "em_max_A": hi
+            })
     out = Path("squad_target_products.json")
     out.write_text(json.dumps(all_results, indent=2))
     summary = [
