@@ -39,6 +39,7 @@ Do not describe the present H2 work as external or independent validation. The d
 ## Reproduction
 
 - Audit script: `scripts/eso_uves_literature_exposure_overlap_audit.py`
+- Automated workflow: `.github/workflows/eso-uves-literature-overlap-audit.yml` (downloads the refined coadd FITS and regenerates the overlap tables/JSON).
 - Workflow: `.github/workflows/eso-uves-literature-overlap-audit.yml`
 - FITS source: `weighted_coadd_run/reproduced.fits` from the refined native-pixel workflow.
 - Outputs: `rahmani2013_exposure_matches.csv`, `literature_program_overlap_summary.csv`, and `literature_exposure_overlap_audit_summary.json`.
