@@ -72,6 +72,36 @@ def find_wpol_table(hdul):
             return data,u
     return None,None
 
+
+def read_uvpopler_order_bounds(hdul):
+    """Read v1.00's FABSORD/LABSORD order range from the wavelength HDU.
+
+    UVES_popler assigns zero-based order index i to physical diffraction order
+    FABSORD + i*sign(LABSORD-FABSORD).  WPol table ORDER is the physical order
+    number; it must not be replaced by detector Y/image row.
+    """
+    headers = [hdul[5].header] if len(hdul) > 5 else []
+    headers += [h.header for i, h in enumerate(hdul) if i != 5]
+    found = {}
+    for hdr in headers:
+        for card in hdr.cards:
+            if card.keyword != "HISTORY":
+                continue
+            value = str(card.value).strip()
+            for key in ("FABSORD", "LABSORD"):
+                if key not in found:
+                    match = re.search(rf"\\b{key}\\s*[,=]?\\s*(-?\\d+)\\b", value)
+                    if match:
+                        found[key] = int(match.group(1))
+        if "FABSORD" in found and "LABSORD" in found:
+            break
+    if "FABSORD" not in found or "LABSORD" not in found:
+        raise RuntimeError("Could not recover FABSORD/LABSORD from WPol wavelength HDU")
+    first, last = found["FABSORD"], found["LABSORD"]
+    slope = 1 if last >= first else -1
+    return first, last, slope, abs(last - first) + 1
+
+
 def line_fwhm(profile: np.ndarray, xgrid: np.ndarray):
     if profile.size<3 or not np.all(np.isfinite(profile)): return None
     peak_i=int(np.argmax(profile)); peak=float(profile[peak_i])
@@ -131,6 +161,7 @@ def main():
             continue
 
         with fits.open(wpol,memmap=False,ignore_missing_end=True) as wh:
+            first_order, last_order, order_slope, n_orders = read_uvpopler_order_bounds(wh)
             table,col=find_wpol_table(wh)
             if table is None:
                 input_summaries.append({"upl_index":upl_index,"flux":flux_name,"wpol":wpol_name,
@@ -148,7 +179,16 @@ def main():
                 row=int(round(y))-1
                 order_id=fval(rr[col["ORDER"]]) if "ORDER" in col else None
                 abs_order=fval(rr[col["ABSORDER"]]) if "ABSORDER" in col else None
-                raw.append({"x":x,"y":y,"x0":x-1.0,"row":row,"order_id":order_id,"abs_order":abs_order,
+                order_index=None
+                if order_id is not None:
+                    physical_order=int(round(order_id))
+                    order_index=(physical_order-first_order)*order_slope
+                    if not (0 <= order_index < n_orders):
+                        counts["invalid_physical_order_mapping"]+=1
+                        order_index=None
+                raw.append({"x":x,"y":y,"x0":x-1.0,"row":row,
+                            "order_id":order_id,"abs_order":abs_order,
+                            "uvpopler_order_index":order_index,
                             "wave_A":wave,"xwidth_sigma_pix":width,"pixel_A_per_pix":abs(disp)})
         nearest=nearest_distances(raw)
 
@@ -204,8 +244,11 @@ def main():
                     "upl_index":upl_index,"flux_file":flux_name,"wpol_file":wpol_name,"thar_file":thar_name,
                     "chip":chip,"wave_A":line["wave_A"],"x_table_1based":line["x"],
                     "y_table_1based":line["y"],"image_x0_zero_based":x0,"image_row_zero_based":row,
-                    "order_index_zero_based":line["row"],"line_table_order":line.get("order_id"),
+                    "detector_image_row_zero_based":line["row"],
+                    "uvpopler_order_index_zero_based":line.get("uvpopler_order_index"),
+                    "line_table_order_physical":line.get("order_id"),
                     "line_table_absolute_order":line.get("abs_order"),
+                    "wpol_fabsord":first_order,"wpol_labsord":last_order,
                     "xwidth_sigma_pix":line["xwidth_sigma_pix"],"line_table_fwhm_pix":expected,
                     "empirical_fwhm_pix":fwhm,"empirical_fwhm_km_s":empirical_fwhm_kms,
                     "line_table_fwhm_km_s":line_table_fwhm_kms,
@@ -227,11 +270,16 @@ def main():
                     if sampled_area<=0: continue
                     sampled=sampled/sampled_area
                     wave_bin=int(math.floor(line["wave_A"]/WAVE_BIN_A)*WAVE_BIN_A)
-                    profile_groups[("input",flux_name,chip,-1,wave_bin)].append(sampled)
-                    profile_groups[("order",flux_name,chip,row,wave_bin)].append(sampled)
+                    if line.get("uvpopler_order_index") is not None:
+                        profile_groups[("input",flux_name,chip,-1,wave_bin)].append(sampled)
+                        profile_groups[("order",flux_name,chip,line["uvpopler_order_index"],wave_bin)].append(sampled)
+                    else:
+                        counts["kernel_profiles_without_order_mapping"]+=1
             input_summaries.append({
                 "upl_index":upl_index,"flux_file":flux_name,"wpol_file":wpol_name,"thar_file":thar_name,
                 "chip":chip,"thar_image_shape":[nr,nc],"line_table_rows":len(table),
+                "wpol_fabsord":first_order,"wpol_labsord":last_order,
+                "uvpopler_order_count":n_orders,"order_direction":order_slope,
                 "accepted_nlin_sol_select_lines":len(raw),"valid_coordinate_lines":valid,
                 "profiles_with_positive_signal":extracted,"isolated_lines_5pix":isolated,
                 "snr_ge_10":high_snr,"profiles_used_for_kernels":included,"status":"complete"
@@ -295,8 +343,12 @@ def main():
     report={
         "status":"complete","target":TARGET,"source_upl":str(upl.relative_to(ROOT)),
         "upl_input_count":len(inputs),"upl_settings":upl_settings,
-        "coordinate_convention":{"x_column":"X - 1","y_row":"Y - 1",
-            "basis":"The run-3 evidence probe found positive ThAr profile signal for all 1,008 sample lines on row Y-1, while zero-based Y was frequently off-signal. X is also treated as a FITS one-based pixel coordinate."},
+        "coordinate_convention":{
+            "x_column":"X - 1",
+            "detector_image_row":"Y - 1; used only to sample the ThAr image profile",
+            "uvpopler_order_index":"(round(ORDER) - FABSORD) * sign(LABSORD - FABSORD)",
+            "basis":"The run-3 probe validated X/Y for ThAr image sampling. The physical ORDER field is mapped to UVES_popler's zero-based order index using the same FABSORD/LABSORD convention as UVES_r2Dspec.c; detector Y is not an order-index key."
+        },
         "counts":dict(counts),
         "profile_width_validation":ratio_stats,
         "profile_selection":{"nlin_sol":1,"select":1,"nearest_line_separation_min_pix":5.0,
