@@ -130,11 +130,20 @@ def write_subset_upl(
     index_map = {old: f"{i:03d}" for i, old in enumerate(selected_indices, start=1)}
     output: list[str] = []
     n_spectra_lines = 0
+    n_actions_lines = 0
     for line in original_lines:
         if re.match(r"^\s*Number_of_spectra\s*=", line):
             output.append(f"Number_of_spectra = {len(selected_indices)}")
             n_spectra_lines += 1
             continue
+        if re.match(r"^\s*Number_of_actions\s*=", line):
+            # The archived action log references original 84-spectrum indices,
+            # order numbers and fitted continua/scales. Replaying it against a
+            # smaller reindexed subset is invalid and can crash UVES_popler.
+            # A truly independent epoch reduction starts with no saved actions.
+            output.append("Number_of_actions = 0")
+            n_actions_lines += 1
+            break
         match = CARD_RE.match(line)
         if match:
             old_index, key, value = match.groups()
@@ -148,6 +157,8 @@ def write_subset_upl(
         output.append(line)
     if n_spectra_lines != 1:
         raise RuntimeError(f"Expected one Number_of_spectra line, found {n_spectra_lines}")
+    if n_actions_lines != 1:
+        raise RuntimeError(f"Expected one Number_of_actions line, found {n_actions_lines}")
 
     # Confirm the generated UPL contains every compact index and the declared count.
     written = "\n".join(output) + "\n"
@@ -215,7 +226,7 @@ def prepare_cohort_inputs(
         "n_upl_inputs": len(selected),
         "input_files": len(seen_flux),
         "upl_file": str(upl.relative_to(ROOT)),
-        "note": "UPL per-input settings VSHT and DTRT are preserved; PATH is rewritten to the cohort-local inputs directory.",
+        "note": "UPL per-input settings VSHT and DTRT are preserved; PATH is rewritten to the cohort-local inputs directory; archived action history is reset to Number_of_actions=0 because it refers to the full 84-input index/order state and must not be replayed in a fresh subset reduction.",
     }
     (run_dir / "input_manifest.json").write_text(
         json.dumps(manifest, indent=2), encoding="utf-8"
