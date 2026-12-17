@@ -263,13 +263,28 @@ def main():
     write_csv(out_lines,line_rows_out)
     write_csv(out_kernels,kernel_rows)
     write_csv(out_inputs,input_summaries)
+    def chip_width_stats(chip_name):
+        selected=[r for r in line_rows_out if r.get("chip")==chip_name and r.get("used_for_kernel")
+                  and r.get("empirical_to_line_table_fwhm_ratio") is not None]
+        vals=np.asarray([r["empirical_to_line_table_fwhm_ratio"] for r in selected],dtype=float)
+        offs=np.asarray([abs(r["profile_centroid_offset_pix"]) for r in selected
+                         if r.get("profile_centroid_offset_pix") is not None],dtype=float)
+        return {
+            "n":int(vals.size),
+            "median_empirical_over_line_table_fwhm":float(np.median(vals)) if vals.size else None,
+            "p16":float(np.percentile(vals,16)) if vals.size else None,
+            "p84":float(np.percentile(vals,84)) if vals.size else None,
+            "within_20_percent_fraction":float(np.mean((vals>=0.8)&(vals<=1.2))) if vals.size else None,
+            "median_abs_centroid_offset_pix":float(np.median(offs)) if offs.size else None
+        }
     ratio_stats={
         "n":len(ratios),
         "median_empirical_over_line_table_fwhm":float(np.median(ratios)) if ratios else None,
         "p16":float(np.percentile(ratios,16)) if ratios else None,
         "p84":float(np.percentile(ratios,84)) if ratios else None,
         "within_20_percent_fraction":float(np.mean((np.asarray(ratios)>=0.8)&(np.asarray(ratios)<=1.2))) if ratios else None,
-        "median_abs_centroid_offset_pix":float(np.median(centroid)) if centroid else None
+        "median_abs_centroid_offset_pix":float(np.median(centroid)) if centroid else None,
+        "by_chip":{chip:chip_width_stats(chip) for chip in sorted({r.get("chip","") for r in line_rows_out})}
     }
     report={
         "status":"complete","target":TARGET,"source_upl":str(upl.relative_to(ROOT)),
