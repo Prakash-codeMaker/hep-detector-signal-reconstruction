@@ -3,7 +3,7 @@
 **Target:** J003023-181956 (SQUAD DR1 archive target label: he0027m1836)  
 **Working branch:** `eso-project-f-uves-lsf`  
 **Run date:** 2026-12-17  
-**Status:** native-pixel forward-propagated empirical ThAr response reconstructed on a 25 Å grid over 3300–3800 Å (100 Å elsewhere). A finer-grid H₂ science-line consistency check is complete and finds the empirical and same-FWHM Gaussian kernels statistically indistinguishable; fully independent science-feature and slit-illumination validation remain open.
+**Status:** native-pixel forward-propagated empirical ThAr response reconstructed on a 25 Å grid over 3300–3800 Å (100 Å elsewhere). The H₂ line fit is an in-sample consistency/sensitivity check: its literature observations and both intrinsic-width priors overlap programmes represented in this coadd. The same-FWHM Gaussian and empirical kernels are statistically indistinguishable; independent science-feature and slit-illumination validation remain open.
 
 ## What was reconstructed
 
@@ -105,7 +105,7 @@ With the Rahmani et al. (2013) prior b(J=3) = 3.34 ± 0.14 km/s, the empirical f
 
 An alternative-prior sensitivity fit uses Noterdaeme et al. (2007), Table 5, b(J=3) = 3.77 ± 0.07 km/s. Under this prior, the empirical fit gives b = 3.7923 km/s, instrumental scale 0.7203, spectral reduced chi-square 1.71474 and BIC 544.011; the Gaussian fit gives b = 3.8030 km/s, scale 0.7173, reduced chi-square 1.70808 and BIC 542.460. The corrected data-only ΔBIC is **+1.551**, a small, non-decisive shift toward the Gaussian comparator. Leave-one-line-out ΔBIC ranges from **−1.40 to +3.43** and changes sign. The instrumental scale changes markedly between the 2013 and 2007 priors, demonstrating strong coupling to the assumed intrinsic H₂ width.
 
-The 2007 paper's spectra include 2004 observations; SQUAD DR1 includes exposures observed before November 2016, so possible overlap with the coadd inputs must be resolved by exact archive-ID matching before treating the two literature priors as independent. Neither prior comparison gives a meaningful empirical-kernel advantage. See [ESO_SQUAD_UVES_H2_LSF_VALIDATION.md](ESO_SQUAD_UVES_H2_LSF_VALIDATION.md) for the full comparison, line-by-line values, leave-one-out tests and caveats.
+The exact literature-provenance audit is now complete. All 19 Rahmani et al. (2013) Table 1 exposure start times match distinct archive DPs in the coadd under programme 185.A-0745. The coadd also contains archive DPs from all three programmes cited by Noterdaeme et al. (2007): 072.A-0442, 073.A-0071 and 074.A-0201. Therefore neither published intrinsic-width result is an independent prior for this coadd. Neither fit comparison gives a meaningful empirical-kernel advantage. See [ESO_SQUAD_UVES_H2_LSF_VALIDATION.md](ESO_SQUAD_UVES_H2_LSF_VALIDATION.md) and [ESO_SQUAD_UVES_LITERATURE_EXPOSURE_OVERLAP.md](ESO_SQUAD_UVES_LITERATURE_EXPOSURE_OVERLAP.md) for the full provenance and fit results.
 
 ## Interpretation and limitations
 
@@ -119,7 +119,7 @@ It is not yet the exact effective LSF of the final science coadd:
 
 The literature-informed check uses the six J=3 H₂ transitions marked CLEAN by Rahmani et al. (2013). Their published single-component analysis gives b(J=3) = 3.34 ± 0.14 km/s. On the refined 25 Å grid, the 259-pixel fit gives b = 3.3768 km/s with the empirical forward LSF and b = 3.4111 km/s with the Gaussian comparator. With the 2007 alternative prior, the corresponding fits give b = 3.7923 and 3.8030 km/s. In both cases the spectral-only ΔBIC is small (+0.059 and +1.551, respectively), and leave-one-line-out results change sign. Spectral reduced chi-square remains about 1.71–1.73, and the inferred instrumental scale is prior-dependent. This is a useful consistency check, **not an independent validation of a non-Gaussian LSF advantage**. The two literature values and their possible exposure overlap are discussed in [ESO_SQUAD_UVES_H2_LSF_VALIDATION.md](ESO_SQUAD_UVES_H2_LSF_VALIDATION.md).
 
-The next scientific milestone is an exact UPL ExposureInfo-to-archive DP.ID/programme cross-match to determine how much of the 2007 and 2013 literature datasets overlaps the SQUAD coadd, followed by independent validation against a suitable narrow atomic or molecular feature with independently constrained intrinsic structure. The wavelength grid can then be refined further where the data support it.
+The exact ExposureInfo-to-literature programme audit is complete and establishes that both published H₂ datasets overlap this coadd. The next defensible milestone is either (a) a strictly disjoint epoch split in which the intrinsic-profile constraint and LSF test use non-overlapping exposures, with the split and any calibration transfer documented, or (b) an independent high-resolution spectrum of the same absorber from a separate exposure set/instrument. Until such evidence is available, describe the H₂ result only as an in-sample consistency check; do not claim independent validation or a non-Gaussian LSF advantage.
 
 ## Reproduction references
 
@@ -140,4 +140,5 @@ The next scientific milestone is an exact UPL ExposureInfo-to-archive DP.ID/prog
 - Main profile script: `scripts/eso_uves_empirical_lsf_profiles.py`.
 - Weighted reproduction script: `scripts/eso_uves_reproduce_weighted_coadd.py`.
 - Weighted workflow: `.github/workflows/eso-uves-weighted-coadd-reproduction.yml`.
+- Literature provenance audit: [ESO_SQUAD_UVES_LITERATURE_EXPOSURE_OVERLAP.md](ESO_SQUAD_UVES_LITERATURE_EXPOSURE_OVERLAP.md); executable audit: `scripts/eso_uves_literature_exposure_overlap_audit.py`.
 - The work remains on `eso-project-f-uves-lsf`; `master` was not modified.
