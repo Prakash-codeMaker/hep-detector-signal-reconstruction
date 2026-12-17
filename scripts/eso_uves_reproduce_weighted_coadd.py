@@ -159,6 +159,74 @@ def patch_upstream_source() -> None:
         )
         path.write_text(src, encoding="utf-8")
 
+    # Instrument UVES_redispers itself to export the exact raw-pixel overlap
+    # fractions before the raw arrays are freed. These are the same fr values
+    # used by the production redispersion loop, not a Python reconstruction.
+    redispers = SOURCE / "UVES_redispers.c"
+    rsrc = redispers.read_text(encoding="utf-8")
+    if "UVES_NATIVE_OVERLAP_CSV" not in rsrc:
+        decl_anchor = '  char     array_name[NAMELEN]="\\0",filename[LNGSTRLEN]="\\0";'
+        decl = decl_anchor + '\n  const char *native_overlap_path = getenv("UVES_NATIVE_OVERLAP_CSV");\n  FILE *native_overlap_fp = NULL;'
+        if rsrc.count(decl_anchor) != 1:
+            raise RuntimeError("Unexpected UVES_redispers.c declaration layout")
+        rsrc = rsrc.replace(decl_anchor, decl, 1)
+
+        object_anchor = "  /** Object spectrum **/"
+        open_code = r"""  /* Optional exact native-pixel -> output-pixel overlap export. */
+  if (native_overlap_path != NULL && native_overlap_path[0] != '\0') {
+    native_overlap_fp = fopen(native_overlap_path, "a");
+    if (native_overlap_fp == NULL)
+      errormsg("UVES_redispers(): Cannot open native overlap export %s", native_overlap_path);
+    if (fseek(native_overlap_fp, 0, SEEK_END) != 0)
+      errormsg("UVES_redispers(): Cannot seek native overlap export %s", native_overlap_path);
+    if (ftell(native_overlap_fp) == 0)
+      fprintf(native_overlap_fp,
+              "coadd_pixel_index,sample_wavelength_A,coadd_wavelength_A,flux_file,"
+              "order_index_zero_based,raw_pixel_index,raw_pixel_center_wavelength_A,"
+              "raw_pixel_error,overlap_fraction\n");
+  }
+
+"""
+        if rsrc.count(object_anchor) != 1:
+            raise RuntimeError("Unexpected UVES_redispers object-spectrum anchor")
+        rsrc = rsrc.replace(object_anchor, open_code + object_anchor, 1)
+
+        pixel_anchor = "      if (spec->or[l].st[k]==1) {"
+        export_code = r"""      if (spec->or[l].st[k]==1) {
+        /* Sample only native pixels within the empirical kernel support of
+           the nearest 100-A band centre. The wavelength and overlap are in
+           the same vacuum-heliocentric frame used by cspec->wl. */
+        if (native_overlap_fp != NULL) {
+          double native_wave = spec->or[l].vhwl[k];
+          if (native_wave > 0.0 && isfinite(native_wave)) {
+            double sample_wave = 100.0*floor(native_wave/100.0)+50.0;
+            if (sample_wave >= 3000.0 && sample_wave < 10500.0 &&
+                fabs(299792.458*log(native_wave/sample_wave)) <= 50.0) {
+              fprintf(native_overlap_fp,
+                      "%d,%.12f,%.12f,%s,%d,%d,%.12f,%.12g,%.12g\n",
+                      j, sample_wave, cspec->wl[j], spec->abfile, l, k,
+                      native_wave, spec->or[l].er[k], fr);
+            }
+          }
+        }"""
+        if rsrc.count(pixel_anchor) != 1:
+            raise RuntimeError("Unexpected UVES_redispers native pixel status anchor")
+        rsrc = rsrc.replace(pixel_anchor, export_code, 1)
+
+        sky_anchor = "  /** Sky spectrum **/"
+        close_code = r"""  if (native_overlap_fp != NULL) {
+    if (fflush(native_overlap_fp) != 0)
+      errormsg("UVES_redispers(): Failed flushing native overlap export");
+    fclose(native_overlap_fp);
+    native_overlap_fp = NULL;
+  }
+
+"""
+        if rsrc.count(sky_anchor) != 1:
+            raise RuntimeError("Unexpected UVES_redispers sky-spectrum anchor")
+        rsrc = rsrc.replace(sky_anchor, close_code + sky_anchor, 1)
+        redispers.write_text(rsrc, encoding="utf-8")
+
     makefile = SOURCE / "Makefile"
     mk = makefile.read_text(encoding="utf-8")
     # The v1.00 dependency list hard-codes MacPorts header/library locations.
@@ -531,6 +599,246 @@ def build_weighted_empirical_kernels(weight_summary: Path, kernel_file: Path) ->
         "interpretation": "Order-resolved empirical ThAr kernels mixed with exact final UVES_popler order-level inverse-variance contribution fractions. Native-pixel-to-output-grid profile integration is not yet explicitly forward-modelled.",
     }
 
+
+def build_native_pixel_forward_model(weights_path: Path, overlap_path: Path,
+                                      kernel_file: Path) -> dict[str, Any]:
+    """Forward-propagate empirical native-pixel ThAr kernels through UVES_popler.
+
+    For each 100-A reference wavelength, the model first applies the exact raw
+    pixel overlap fractions exported from UVES_redispers.c. Within an input
+    order, raw pixels are weighted by overlap_fraction / raw_error**2. The
+    resulting order response is then mixed using the final accepted order
+    weights exported after UVES_popler's scaling and clipping.
+    """
+    if not weights_path.exists() or not overlap_path.exists() or not kernel_file.exists():
+        return {"status": "missing_native_overlap_or_kernel_input"}
+
+    # Load the per-input/order empirical profiles. Their samples are measured
+    # in velocity space relative to the fitted ThAr line centre.
+    kernels: dict[tuple[str, str, int, int], dict[str, Any]] = {}
+    with kernel_file.open(newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            if row["kernel_type"] != "order":
+                continue
+            filename = Path(row["input_file"]).name
+            chip = row["chip"].upper()
+            order = int(row["order_index_zero_based"])
+            wbin = int(float(row["wavelength_bin_min_A"]))
+            key = (filename, chip, order, wbin)
+            item = kernels.setdefault(key, {
+                "velocity": [], "density": [], "n_lines": int(row["n_lines"])
+            })
+            item["velocity"].append(float(row["velocity_offset_km_s"]))
+            item["density"].append(float(row["median_kernel_density_per_km_s"]))
+
+    for key, item in list(kernels.items()):
+        velocity = np.asarray(item["velocity"], dtype=float)
+        density = np.asarray(item["density"], dtype=float)
+        if velocity.size < 3 or density.size != velocity.size:
+            del kernels[key]
+            continue
+        area = float(np.trapz(density, velocity))
+        if not math.isfinite(area) or area <= 0:
+            del kernels[key]
+            continue
+        item["velocity"] = velocity
+        item["density"] = density / area
+
+    # Retain only final coadd pixels within the empirical +/-50 km/s kernel
+    # support around a reference wavelength. This avoids materializing the
+    # multi-million-row full weight table in memory.
+    pixel_groups: dict[tuple[int, int], list[tuple[int, str, str, int, float]]] = defaultdict(list)
+    pixel_wavelength: dict[tuple[int, int], float] = {}
+    pixel_total_weight: dict[tuple[int, int], float] = defaultdict(float)
+    group_weights: dict[tuple[int, int, str, int], float] = {}
+    sample_pixel_count: dict[int, int] = defaultdict(int)
+    with weights_path.open(newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            wave = float(row["wavelength_A"])
+            if wave <= 0:
+                continue
+            sample_wave = int(math.floor(wave / WAVE_BIN_A) * WAVE_BIN_A + 50)
+            velocity = C_KMS * math.log(wave / sample_wave)
+            if abs(velocity) > 50.0:
+                continue
+            p = int(row["coadd_pixel_index"])
+            filename = Path(row["flux_file"]).name
+            chip = filename.rsplit("_", 1)[-1].split(".", 1)[0].upper()
+            order = int(row["order_index_zero_based"])
+            weight = float(row["normalized_weight"])
+            group = (sample_wave, p, filename, order)
+            group_weights[group] = weight
+            pixel_groups[(sample_wave, p)].append((order, filename, chip, p, weight))
+            pixel_wavelength[(sample_wave, p)] = wave
+            pixel_total_weight[(sample_wave, p)] += weight
+
+    if not pixel_groups:
+        return {"status": "no_coadd_pixels_in_reference_windows"}
+
+    # Apply the exact fractional overlap x inverse-variance coefficient for
+    # each (reference wavelength, output pixel, input, order) group.
+    numerator: dict[tuple[int, int, str, int], float] = defaultdict(float)
+    denominator: dict[tuple[int, int, str, int], float] = defaultdict(float)
+    overlap_rows_seen = 0
+    overlap_rows_used = 0
+    with overlap_path.open(newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            overlap_rows_seen += 1
+            sample_wave = int(round(float(row["sample_wavelength_A"])))
+            p = int(row["coadd_pixel_index"])
+            filename = Path(row["flux_file"]).name
+            order = int(row["order_index_zero_based"])
+            group = (sample_wave, p, filename, order)
+            if group not in group_weights:
+                continue
+            raw_error = float(row["raw_pixel_error"])
+            fraction = float(row["overlap_fraction"])
+            raw_wave = float(row["raw_pixel_center_wavelength_A"])
+            if not (raw_error > 0 and fraction > 0 and raw_wave > 0):
+                continue
+            filename_chip = filename.rsplit("_", 1)[-1].split(".", 1)[0].upper()
+            wbin = sample_wave - 50
+            kernel = kernels.get((filename, filename_chip, order, wbin))
+            if kernel is None:
+                continue
+            raw_velocity = C_KMS * math.log(raw_wave / sample_wave)
+            native_density = float(np.interp(
+                raw_velocity, kernel["velocity"], kernel["density"], left=0.0, right=0.0
+            ))
+            alpha = fraction / (raw_error * raw_error)
+            if not (math.isfinite(alpha) and alpha > 0 and math.isfinite(native_density)):
+                continue
+            numerator[group] += alpha * native_density
+            denominator[group] += alpha
+            overlap_rows_used += 1
+
+    # Collapse the native-pixel contribution into each redispersed order pixel.
+    order_response: dict[tuple[int, int, str, int], float] = {}
+    for group, sumw in denominator.items():
+        if sumw > 0:
+            order_response[group] = numerator[group] / sumw
+
+    profile_rows = []
+    summary_rows = []
+    for sample_wave in sorted({key[0] for key in pixel_groups}):
+        entries = []
+        pixel_coverages = []
+        order_groups_represented = set()
+        total_expected = 0.0
+        total_represented = 0.0
+        for (swave, p), contributors in sorted(pixel_groups.items()):
+            if swave != sample_wave:
+                continue
+            total_w = pixel_total_weight[(swave, p)]
+            total_expected += total_w
+            out_num = 0.0
+            represented_w = 0.0
+            for order, filename, chip, _, weight in contributors:
+                group = (swave, p, filename, order)
+                response = order_response.get(group)
+                if response is None:
+                    continue
+                out_num += weight * response
+                represented_w += weight
+                order_groups_represented.add((filename, chip, order))
+            coverage = represented_w / total_w if total_w > 0 else 0.0
+            pixel_coverages.append(coverage)
+            total_represented += represented_w
+            if represented_w > 0:
+                wave = pixel_wavelength[(swave, p)]
+                velocity = C_KMS * math.log(wave / swave)
+                entries.append((velocity, out_num / represented_w, coverage))
+
+        entries.sort(key=lambda x: x[0])
+        coverage_mean = float(np.mean(pixel_coverages)) if pixel_coverages else 0.0
+        coverage_p10 = float(np.percentile(pixel_coverages, 10)) if pixel_coverages else 0.0
+        coverage_min = float(np.min(pixel_coverages)) if pixel_coverages else 0.0
+        velocities = np.asarray([x[0] for x in entries], dtype=float)
+        density = np.asarray([x[1] for x in entries], dtype=float)
+        point_coverage = np.asarray([x[2] for x in entries], dtype=float)
+        n_pixels = int(velocities.size)
+        step = np.diff(velocities)
+        median_step = float(np.median(step)) if step.size else None
+        max_gap_ratio = (
+            float(np.max(step) / median_step) if step.size and median_step and median_step > 0 else None
+        )
+        status = "insufficient_native_pixel_profile_coverage"
+        fwhm = None
+        sigma = None
+        centroid = None
+        wing_fraction = None
+        if n_pixels >= 30 and coverage_mean >= 0.90 and coverage_p10 >= 0.90 and max_gap_ratio is not None and max_gap_ratio <= 2.0:
+            area = float(np.trapz(density, velocities))
+            if math.isfinite(area) and area > 0:
+                density = density / area
+                centroid = float(np.trapz(velocities * density, velocities))
+                variance = float(np.trapz(((velocities - centroid) ** 2) * density, velocities))
+                sigma = math.sqrt(max(variance, 0.0))
+                fwhm = fwhm_from_profile(velocities, density)
+                wing = np.abs(velocities - centroid) >= 10.0
+                if np.count_nonzero(wing) >= 2:
+                    wing_fraction = float(np.trapz(density[wing], velocities[wing]))
+                status = "forward_modelled_native_pixel_coadd_kernel"
+                for v, y, cov in zip(velocities, density, point_coverage):
+                    profile_rows.append({
+                        "sample_wavelength_A": sample_wave,
+                        "wavelength_bin_min_A": sample_wave - 50,
+                        "wavelength_bin_max_A": sample_wave + 50,
+                        "velocity_offset_km_s": float(v),
+                        "kernel_density_per_km_s": float(y),
+                        "native_profile_weight_coverage": float(cov),
+                        "n_order_kernel_contributors": len(order_groups_represented),
+                        "n_output_pixels": n_pixels,
+                    })
+
+        summary_rows.append({
+            "sample_wavelength_A": sample_wave,
+            "wavelength_bin_min_A": sample_wave - 50,
+            "wavelength_bin_max_A": sample_wave + 50,
+            "n_output_pixels": n_pixels,
+            "n_order_kernel_contributors": len(order_groups_represented),
+            "mean_native_profile_weight_coverage": coverage_mean,
+            "p10_output_pixel_weight_coverage": coverage_p10,
+            "min_output_pixel_weight_coverage": coverage_min,
+            "median_output_pixel_step_km_s": median_step if median_step is not None else "",
+            "max_output_pixel_gap_over_median_step": max_gap_ratio if max_gap_ratio is not None else "",
+            "centroid_km_s": centroid if centroid is not None else "",
+            "sigma_km_s": sigma if sigma is not None else "",
+            "fwhm_km_s": fwhm if fwhm is not None else "",
+            "fwhm_resolving_power_R": C_KMS / fwhm if fwhm and fwhm > 0 else "",
+            "wing_fraction_abs_v_ge_10_km_s": wing_fraction if wing_fraction is not None else "",
+            "status": status,
+        })
+
+    summary_csv = OUT / "native_pixel_forward_coadd_lsf_summary.csv"
+    profile_csv = OUT / "native_pixel_forward_coadd_velocity_kernels.csv"
+    def write_rows(path: Path, rows: list[dict[str, Any]]) -> None:
+        fields = list(rows[0].keys()) if rows else []
+        with path.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(rows)
+    write_rows(summary_csv, summary_rows)
+    write_rows(profile_csv, profile_rows)
+
+    complete = [r for r in summary_rows if r["status"] == "forward_modelled_native_pixel_coadd_kernel"]
+    return {
+        "status": "complete",
+        "native_overlap_rows_exported": overlap_rows_seen,
+        "native_overlap_rows_used": overlap_rows_used,
+        "coadd_output_pixels_in_sample_windows": len(pixel_groups),
+        "reference_wavelength_samples_total": len(summary_rows),
+        "reference_wavelength_samples_with_valid_forward_kernel": len(complete),
+        "reference_wavelength_samples_rejected": len(summary_rows) - len(complete),
+        "minimum_mean_profile_weight_coverage": min((r["mean_native_profile_weight_coverage"] for r in complete), default=None),
+        "minimum_p10_output_pixel_weight_coverage": min((r["p10_output_pixel_weight_coverage"] for r in complete), default=None),
+        "maximum_output_pixel_gap_over_median_step": max((r["max_output_pixel_gap_over_median_step"] for r in complete), default=None),
+        "summary_csv": str(summary_csv.relative_to(ROOT)),
+        "profile_csv": str(profile_csv.relative_to(ROOT)),
+        "interpretation": "Empirical order ThAr kernels evaluated at native science-pixel wavelengths, mixed through the exact UVES_redispers overlap_fraction/raw_error^2 coefficients and final post-scaling, post-clipping order weights. The output is sampled on the released coadd pixel grid.",
+    }
+
+
 def main() -> None:
     if not SOURCE.exists():
         raise FileNotFoundError("UVES_popler source checkout is missing")
@@ -546,8 +854,10 @@ def main() -> None:
         raise FileNotFoundError("UVES_popler binary missing after make")
 
     weights_csv = OUT / "coadd_order_contribution_weights.csv"
+    overlap_csv = OUT / "native_pixel_redispersion_overlap.csv"
     env = os.environ.copy()
     env["UVES_COADD_WEIGHT_CSV"] = str(weights_csv.resolve())
+    env["UVES_NATIVE_OVERLAP_CSV"] = str(overlap_csv.resolve())
     run_log = OUT / "uvpopler_reproduction.log"
     # UVES_popler v1.00 limits the command-line input filename length;
     # invoke the UPL by its short basename from its own working directory.
@@ -562,6 +872,8 @@ def main() -> None:
         raise FileNotFoundError("C instrumented coadd order-weight CSV was not produced")
     if not reproduced_fits.exists():
         raise FileNotFoundError("UVES_popler did not produce reproduced.fits")
+    if not overlap_csv.exists():
+        raise FileNotFoundError("UVES_redispers did not produce native pixel overlap CSV")
 
     fits_comparison = compare_fits(original_fits, reproduced_fits)
     (OUT / "fits_reproduction_comparison.json").write_text(
@@ -572,6 +884,9 @@ def main() -> None:
     if not kernel_csv.exists():
         kernel_csv = next(KERNEL_ROOT.rglob("empirical_velocity_kernels.csv"), None)
     kernel_stats = build_weighted_empirical_kernels(weight_summary, kernel_csv) if kernel_csv else {
+        "status": "empirical_kernel_artifact_not_found"
+    }
+    native_forward_stats = build_native_pixel_forward_model(weights_csv, overlap_csv, kernel_csv) if kernel_csv else {
         "status": "empirical_kernel_artifact_not_found"
     }
 
@@ -587,18 +902,22 @@ def main() -> None:
         "fits_reproduction": fits_comparison,
         "order_weight_statistics": weight_stats,
         "weighted_empirical_kernel_statistics": kernel_stats,
+        "native_pixel_forward_model_statistics": native_forward_stats,
         "outputs": {
             "order_contribution_weights": str(weights_csv.relative_to(ROOT)),
             "order_weight_summary_100A": str(weight_summary.relative_to(ROOT)),
             "weighted_kernel_summary_100A": str((OUT / "weighted_empirical_coadd_lsf_summary_100A.csv").relative_to(ROOT)),
             "weighted_kernel_profiles_100A": str((OUT / "weighted_empirical_coadd_velocity_kernels_100A.csv").relative_to(ROOT)),
+            "native_pixel_overlap_records": str(overlap_csv.relative_to(ROOT)),
+            "native_pixel_forward_kernel_summary": str((OUT / "native_pixel_forward_coadd_lsf_summary.csv").relative_to(ROOT)),
+            "native_pixel_forward_kernel_profiles": str((OUT / "native_pixel_forward_coadd_velocity_kernels.csv").relative_to(ROOT)),
             "reproduced_fits": str(reproduced_fits.relative_to(ROOT)),
             "reproduced_upl": str(reproduced_upl.relative_to(ROOT)) if reproduced_upl.exists() else None,
         },
         "scientific_limits": [
             "The final order-level inverse-variance weights are exported from UVES_popler v1.00 after its own order rescaling, large-error rejection, and sigma clipping.",
             "Empirical kernels are measured from extracted ThAr profiles in the archived CPL products, joined by flux file, chip, order index, and 100-A wavelength band.",
-            "The current mixture does not yet convolve each native-pixel empirical profile through the exact fractional pixel-overlap redispersion operator before mixing.",
+            "Native-pixel empirical profiles are now propagated through the exact UVES_redispers fractional-overlap and inverse-variance coefficients, then mixed with final post-scaling, post-clipping order weights on the released coadd grid.",
             "ThAr illumination and slit-filling can differ from the science-object illumination; this is an empirical calibration LSF estimate, not proof of the science-object response.",
             "Only wavelength bands where at least 90 percent of the accepted order-weight mass has a matching empirical order kernel are reported as weighted mixtures."
         ]
@@ -612,11 +931,10 @@ def main() -> None:
         "UVES_popler v1.00 reproduction. The C export captures final accepted order "
         "contributors after the production order rescaling and clipping steps. "
         "Those weights are joined to order-resolved empirical ThAr profiles.\n\n"
-        "The weighted profile is an important advance over averaging resolving powers, "
-        "but is not yet a fully forward-modelled effective coadd response: exact native "
-        "pixel integration and overlap rebinning of each profile remain to be convolved "
-        "through the resampling operator, and ThAr-vs-science illumination remains a "
-        "systematic limitation.\n",
+        "The native-pixel forward model then propagates each empirical profile "
+        "through the exact UVES_redispers overlap fractions and inverse-variance "
+        "coefficients before mixing with the accepted final order weights. ThAr-vs-science "
+        "illumination remains a systematic limitation and requires independent science-feature checks.\n",
         encoding="utf-8",
     )
     print(json.dumps({
@@ -624,6 +942,7 @@ def main() -> None:
         "fits_reproduction_status": fits_comparison.get("status"),
         "weights": weight_stats,
         "kernels": kernel_stats,
+        "native_pixel_forward_model": native_forward_stats,
         "outputs": summary["outputs"],
     }, indent=2), flush=True)
 
