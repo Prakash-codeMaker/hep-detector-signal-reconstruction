@@ -31,6 +31,9 @@ OUT.mkdir(parents=True, exist_ok=True)
 C_KMS = 299792.458
 B_J3_KMS = 3.34
 B_J3_ERR_KMS = 0.14
+# Earlier independent 2004 UVES data analysis (Noterdaeme et al. 2007).
+B_J3_2007_KMS = 3.77
+B_J3_2007_ERR_KMS = 0.07
 FINE_DV = 0.10
 FINE_V = np.arange(-70.0, 70.0 + FINE_DV / 2, FINE_DV)
 
@@ -173,13 +176,13 @@ def make_line_data(wave, flux, error, valid, line):
     }
 
 
-def residual_vector(params, line_data, summary, profiles, model):
+def residual_vector(params, line_data, summary, profiles, model, b_prior_kms, b_prior_err_kms):
     # Shared b and instrumental scale; per-line optical depth, centroid shift,
     # and local affine continuum. A literature b prior regularizes the
     # instrumental/intrinsic-width degeneracy.
     b_kms = float(params[0])
     scale = float(params[1])
-    out = [(b_kms - B_J3_KMS) / B_J3_ERR_KMS]
+    out = [(b_kms - b_prior_kms) / b_prior_err_kms]
     idx = 2
     for line in line_data:
         log_tau, vshift, c0, c1 = params[idx:idx + 4]
@@ -193,8 +196,9 @@ def residual_vector(params, line_data, summary, profiles, model):
     return np.asarray(out, dtype=float)
 
 
-def fit_model(line_data, summary, profiles, model):
-    x0 = [B_J3_KMS, 1.0]
+def fit_model(line_data, summary, profiles, model,
+              b_prior_kms=B_J3_KMS, b_prior_err_kms=B_J3_ERR_KMS):
+    x0 = [b_prior_kms, 1.0]
     lower = [2.0, 0.60]
     upper = [5.0, 1.50]
     for line in line_data:
@@ -203,10 +207,11 @@ def fit_model(line_data, summary, profiles, model):
         upper.extend([4.0, 5.0, 1.20, 0.15])
     result = least_squares(
         residual_vector, np.asarray(x0), bounds=(np.asarray(lower), np.asarray(upper)),
-        args=(line_data, summary, profiles, model), max_nfev=3000,
+        args=(line_data, summary, profiles, model, b_prior_kms, b_prior_err_kms), max_nfev=3000,
         loss="linear", x_scale="jac",
     )
-    residual = residual_vector(result.x, line_data, summary, profiles, model)
+    residual = residual_vector(result.x, line_data, summary, profiles, model,
+                               b_prior_kms, b_prior_err_kms)
     chi2 = float(np.sum(residual ** 2))
     ndata = int(sum(line["n_pixels"] for line in line_data))
     # Count fitted parameters, including the one literature-prior residual.
@@ -245,6 +250,16 @@ def main():
     empirical = fit_model(lines, summary, profiles, "empirical")
     gaussian = fit_model(lines, summary, profiles, "gaussian")
 
+    # Alternative literature prior from the 2004 UVES analysis of the same
+    # absorber. This is a prior-sensitivity test, not an independent LSF
+    # validation: the SQUAD coadd can include overlapping archive exposures.
+    empirical_2007 = fit_model(
+        lines, summary, profiles, "empirical", B_J3_2007_KMS, B_J3_2007_ERR_KMS
+    )
+    gaussian_2007 = fit_model(
+        lines, summary, profiles, "gaussian", B_J3_2007_KMS, B_J3_2007_ERR_KMS
+    )
+
     # Leave-one-line-out influence check: the kernel-shape preference should
     # not be driven entirely by one transition or local continuum placement.
     leave_one_out = []
@@ -257,6 +272,26 @@ def main():
             "n_lines": len(subset),
             "empirical_reduced_chi2": loo_empirical["reduced_chi2"],
             "gaussian_reduced_chi2": loo_gaussian["reduced_chi2"],
+            "delta_bic_empirical_minus_gaussian": (
+                loo_empirical["bic"] - loo_gaussian["bic"]
+            ),
+            "empirical_b_km_s": loo_empirical["b_km_s"],
+            "gaussian_b_km_s": loo_gaussian["b_km_s"],
+            "empirical_instrumental_scale": loo_empirical["instrumental_scale"],
+            "gaussian_instrumental_scale": loo_gaussian["instrumental_scale"],
+        })
+
+    leave_one_out_2007_prior = []
+    for excluded in lines:
+        subset = [line for line in lines if line["id"] != excluded["id"]]
+        loo_empirical = fit_model(
+            subset, summary, profiles, "empirical", B_J3_2007_KMS, B_J3_2007_ERR_KMS
+        )
+        loo_gaussian = fit_model(
+            subset, summary, profiles, "gaussian", B_J3_2007_KMS, B_J3_2007_ERR_KMS
+        )
+        leave_one_out_2007_prior.append({
+            "excluded_line": excluded["id"],
             "delta_bic_empirical_minus_gaussian": (
                 loo_empirical["bic"] - loo_gaussian["bic"]
             ),
@@ -298,16 +333,35 @@ def main():
         "literature_reference": "Rahmani et al. 2013, MNRAS 435, 861-878, doi:10.1093/mnras/stt1356",
         "literature_intrinsic_doppler_b_km_s": B_J3_KMS,
         "literature_intrinsic_doppler_b_uncertainty_km_s": B_J3_ERR_KMS,
+        "alternative_prior_reference": "Noterdaeme et al. 2007, A&A 474, 393-407, doi:10.1051/0004-6361:20078021",
+        "alternative_prior_observation_epoch": "UVES observations of HE 0027-1836 in 2004",
+        "alternative_prior_intrinsic_doppler_b_km_s": B_J3_2007_KMS,
+        "alternative_prior_intrinsic_doppler_b_uncertainty_km_s": B_J3_2007_ERR_KMS,
+        "alternative_prior_is_sensitivity_test_not_independent_validation": True,
         "n_clean_lines": len(lines),
         "fit_empirical_forward_lsf": empirical,
         "fit_gaussian_same_local_fwhm": gaussian,
         "delta_bic_empirical_minus_gaussian": empirical["bic"] - gaussian["bic"],
+        "alternative_2007_prior_fit_empirical_forward_lsf": empirical_2007,
+        "alternative_2007_prior_fit_gaussian_same_local_fwhm": gaussian_2007,
+        "alternative_2007_prior_delta_bic_empirical_minus_gaussian": (
+            empirical_2007["bic"] - gaussian_2007["bic"]
+        ),
+        "alternative_2007_prior_leave_one_line_out": leave_one_out_2007_prior,
+        "alternative_2007_prior_leave_one_line_out_delta_bic_range": [
+            min(x["delta_bic_empirical_minus_gaussian"] for x in leave_one_out_2007_prior),
+            max(x["delta_bic_empirical_minus_gaussian"] for x in leave_one_out_2007_prior),
+        ],
         "leave_one_line_out": leave_one_out,
         "leave_one_line_out_delta_bic_range": [
             min(x["delta_bic_empirical_minus_gaussian"] for x in leave_one_out),
             max(x["delta_bic_empirical_minus_gaussian"] for x in leave_one_out),
         ],
         "interpretation": (
+            "The primary 2013 prior is Rahmani et al. (2013). A separate sensitivity fit also uses "
+            "the 2007 published b(J=3)=3.77+/-0.07 km/s from earlier UVES observations of the "
+            "same absorber. This alternative prior is not an independent LSF validation because "
+            "the SQUAD DR1 coadd may include some of the 2004 archive exposures used in the 2007 study. "
             "A negative delta BIC favours the forward-propagated empirical kernel over a Gaussian "
             "kernel with the same local FWHM; a positive value favours the Gaussian comparator. "
             "The fitted intrinsic b is regularized by the literature value. Because the literature "
@@ -337,10 +391,14 @@ def main():
 
 This validation uses six J=3 H2 transitions described as CLEAN by Rahmani et al.
 (2013), MNRAS 435, 861-878. Their published single-component analysis reports
-b(J=3)=3.34 +/- 0.14 km/s. Each line is fitted with its own optical depth,
-centroid and local continuum, while sharing the intrinsic b and an instrumental
-scale factor. The two instrumental models are (1) the native-pixel forward-
-propagated empirical LSF and (2) a Gaussian with the same local FWHM.
+b(J=3)=3.34 +/- 0.14 km/s. An alternative-prior sensitivity run uses the 2007
+Noterdaeme et al. result b(J=3)=3.77 +/- 0.07 km/s from UVES observations in
+2004. The older dataset may overlap the SQUAD DR1 coadd input exposures, so
+this is not treated as independent LSF validation. Each line is fitted with
+its own optical depth, centroid and local continuum, while sharing intrinsic
+b and an instrumental scale factor. The two instrumental models are (1) the
+native-pixel forward-propagated empirical LSF and (2) a Gaussian with the same
+local FWHM.
 
 This is a literature-informed external consistency check, not a fully
 independent instrument calibration. The paper analysed related UVES exposures
@@ -356,6 +414,10 @@ See h2_lsf_validation_summary.json and h2_clean_line_fits.csv.
         "empirical_reduced_chi2": empirical["reduced_chi2"],
         "gaussian_reduced_chi2": gaussian["reduced_chi2"],
         "delta_bic_empirical_minus_gaussian": summary_out["delta_bic_empirical_minus_gaussian"],
+        "alternative_2007_prior_empirical": empirical_2007,
+        "alternative_2007_prior_gaussian": gaussian_2007,
+        "alternative_2007_prior_delta_bic": summary_out["alternative_2007_prior_delta_bic_empirical_minus_gaussian"],
+        "alternative_2007_prior_leave_one_line_out": leave_one_out_2007_prior,
         "leave_one_line_out": leave_one_out,
         "fitted_b_km_s": empirical["b_km_s"],
         "instrumental_scale": empirical["instrumental_scale"],
