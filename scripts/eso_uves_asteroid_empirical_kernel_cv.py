@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Held-out non-parametric science-LSF versus same-FWHM Gaussian test.
+"""Run held-out non-parametric science-LSF versus same-FWHM Gaussian validation.
 
 A shared non-negative kernel is inferred from one wavelength-stratified subset
 of solar lines and evaluated on disjoint held-out lines. This tests kernel shape
