@@ -109,12 +109,12 @@ def fit_one_line(center, obs_wave, obs_flux, obs_err, solar_wave, solar_flux):
     e = np.where(np.isfinite(e) & (e > 0), e, e_floor)
     e = np.maximum(e, e_floor)
 
-    solar_sel = np.abs(c * np.log(solar_wave / center)) <= 65.0
+    solar_sel = np.abs(c * np.log(solar_wave / center)) <= 180.0
     if np.count_nonzero(solar_sel) < 100:
         return None
     v_solar = c * np.log(solar_wave[solar_sel] / center)
     f_solar = solar_flux[solar_sel]
-    v_grid = np.arange(-65.0, 65.0 + DV_GRID, DV_GRID)
+    v_grid = np.arange(-180.0, 180.0 + DV_GRID, DV_GRID)
     template = np.interp(v_grid, v_solar, f_solar, left=1.0, right=1.0)
     x = v_obs / 24.0
 
@@ -132,8 +132,8 @@ def fit_one_line(center, obs_wave, obs_flux, obs_err, solar_wave, solar_flux):
             residual,
             x0=[2.4, 0.0, 1.0, 0.0, 1.0],
             bounds=(
-                [0.4, -18.0, 0.75, -0.20, 0.55],
-                [5.5, 18.0, 1.25, 0.20, 1.45],
+                [0.4, -120.0, 0.75, -0.20, 0.55],
+                [5.5, 120.0, 1.25, 0.20, 1.45],
             ),
             loss="soft_l1",
             f_scale=1.0,
@@ -206,10 +206,10 @@ def main():
                 for x in refs
             )
 
-    metadata_by_dp = {
-        str(x.get("dp_id")): x
+    metadata_by_filename = {
+        Path(str(x.get("local_file", ""))).name: x
         for x in download_summary.get("inspected_files", [])
-        if x.get("dp_id")
+        if x.get("dp_id") and x.get("local_file")
     }
     line_rows, product_rows = [], []
     files = sorted(SPECTRA.glob("*.fits"))
@@ -217,8 +217,8 @@ def main():
         raise FileNotFoundError("No downloaded asteroid Phase-3 FITS spectra found")
 
     for path in files:
-        dp_id = path.name.replace("-", ":", 2).replace(".fits", "")
-        meta = metadata_by_dp.get(dp_id, {})
+        meta = metadata_by_filename.get(path.name, {})
+        dp_id = str(meta.get("dp_id") or path.stem)
         obs_id = str(meta.get("obs_id") or "")
         try:
             wave, flux, err, object_name, date_obs, exptime, setting = read_product(path)
