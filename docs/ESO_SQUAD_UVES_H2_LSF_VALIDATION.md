@@ -2,11 +2,12 @@
 
 **Target:** HE 0027-1836 / J003023-181956  
 **Branch:** `eso-project-f-uves-lsf`  
-**Current validation:** [workflow run #11](https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50049665995)  
-**Validation artifact:** `eso-uves-h2-lsf-validation`, ID `17115430409`  
-**Artifact SHA-256:** `e1082185f9e27d6f26bbd9f916115b2ce2febfb4f5a18981bc1a6b1081d13ee7`  
+**Current validation:** [dual-prior workflow run](https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50051084713)  
+**Validation artifact:** `eso-uves-h2-lsf-validation`, ID `17114472592`  
+**Artifact SHA-256:** `0020a9374fd8c719eaf04c5978fecf078165541795f89fe2da6f19c5522fe56f`  
+**Earlier fine-grid-only run:** [run #11](https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50049665995), artifact ID `17115430409`  
 **Forward-model run:** [run #33](https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50048497189), artifact ID `17113956366`  
-**Status:** finer-grid literature-informed consistency check completed; empirical and same-FWHM Gaussian kernels are statistically indistinguishable in this test.
+**Status:** fine-grid and dual-prior sensitivity checks completed; the empirical kernel has no robust preference over a same-FWHM Gaussian, and the inferred instrumental scale is strongly dependent on the assumed intrinsic H₂ width.
 
 ## Reference data and scope
 
@@ -75,9 +76,28 @@ The finer local sampling removes the earlier 100 Å-grid mismatch (for example, 
 
 The initial 100 Å-grid fit produced (\Delta\mathrm{BIC}=-2.58), with leave-one-line-out values from −7.45 to +3.38. That small apparent preference disappears when the H\(_2\) interval is sampled at 25 Å: (\Delta\mathrm{BIC}=-0.13), with leave-one-line-out values from −3.25 to +2.10. This demonstrates that the earlier modest preference was sensitive to local wavelength sampling and line selection; it should not be interpreted as evidence for a measurable non-Gaussian advantage.
 
+## Alternative intrinsic-width prior: Noterdaeme et al. (2007)
+
+An earlier analysis of the same absorber reports a different J=3 Doppler width. Noterdaeme et al. (2007, A&A 474, 393–407, [doi:10.1051/0004-6361:20078021](https://doi.org/10.1051/0004-6361:20078021), Table 5) give (b(J=3)=3.77\pm0.07) km/s. Their Section 2 says HE 0027−1836 was observed in 2004 under programmes 073.A-0071 and 074.A-0201, with additional archive data from 072.A-0442. By contrast, the Rahmani et al. (2013) analysis reports 19 exposures from 2010–2012. SQUAD DR1 includes archived UVES exposures observed before 17 November 2016, so some overlap with the older Noterdaeme observations is possible. The exact UPL-to-programme / DP.ID cross-match has not been completed; therefore the 2007 width is used here only as an **alternative-prior sensitivity test**, not as an independent validation dataset.
+
+The same six line windows, 25 Å LSF references, nuisance parameters and empirical-vs-Gaussian comparison were refitted using the 2007 prior (b=3.77\pm0.07) km/s:
+
+| Quantity | Empirical forward LSF | Same-FWHM Gaussian |
+|---|---:|---:|
+| Intrinsic (b) (km/s) | 3.792 | 3.803 |
+| Instrumental scale factor | 0.720 | 0.717 |
+| Reduced \(\chi^2\) | 1.715 | 1.709 |
+| BIC | 544.112 | 542.682 |
+
+Here (\Delta\mathrm{BIC}_{empirical-Gaussian}=+1.43), a small, non-decisive shift toward the Gaussian comparator. The alternative-prior leave-one-line-out ΔBIC range is **−1.48 to +3.30**, and changes sign. The empirical and Gaussian profiles therefore remain indistinguishable for practical purposes.
+
+The intrinsic-width prior has a much larger effect on the fitted instrumental scale than on the relative model comparison. Under the 2013 prior the empirical/Gaussian scales are 0.878/0.865; under the 2007 prior they become 0.720/0.717. This exposes a strong intrinsic-width–instrumental-width degeneracy. A sub-unity scale should not be treated as a measured correction to the UVES LSF.
+
+The 2007 and 2013 published values differ by 0.43 km/s, about 2.8 combined quoted standard deviations if their uncertainties are treated as independent. That arithmetic is not a formal tension significance because their fit methods, line selections, wavelength calibration and possible data overlap differ. Resolving the exposure overlap is a prerequisite before using the two papers as independent priors or datasets.
+
 ## Conclusion and next steps
 
-The six clean J=3 H\(_2\) profiles provide a useful science-spectrum cross-check where the native-pixel forward LSF has strong contributor coverage. Both instrumental models recover an intrinsic width near the published (b(J=3)), but the finer-grid test finds no meaningful distinction between the empirical and same-FWHM Gaussian kernels. The sub-unity instrumental scale and elevated reduced \(\chi^2\) leave model/data tension unresolved.
+The six clean J=3 H\(_2\) profiles provide a useful science-spectrum cross-check where the native-pixel forward LSF has strong contributor coverage. On the finer 25 Å grid, neither the 2013 nor the alternative 2007 intrinsic-width prior produces a robust preference for the empirical non-Gaussian kernel over a same-FWHM Gaussian. The inferred instrumental scale changes substantially with the assumed intrinsic (b), and both fits retain reduced \(\chi^2\) above 1.7. This is **not a successful independent validation of the final science-object LSF**.
 
 Recommended follow-on validation:
 - Fit a fuller Voigt model including the absorber's known multi-component / weak satellite structure and propagate the published line-centre uncertainties.
@@ -90,7 +110,8 @@ Recommended follow-on validation:
 - Validation script: `scripts/eso_uves_validate_h2_lsf.py`.
 - Workflow: `.github/workflows/eso-uves-h2-lsf-validation.yml`.
 - Successful refined-grid validation: [run #11](https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50049665995).
-- Validation artifact: ID `17115430409`, SHA-256 `e1082185f9e27d6f26bbd9f916115b2ce2febfb4f5a18981bc1a6b1081d13ee7`.
+- Dual-prior validation run: [run](https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50051084713), artifact ID `17114472592`, SHA-256 `0020a9374fd8c719eaf04c5978fecf078165541795f89fe2da6f19c5522fe56f`.
+- Earlier fine-grid-only artifact: ID `17115430409`, SHA-256 `e1082185f9e27d6f26bbd9f916115b2ce2febfb4f5a18981bc1a6b1081d13ee7`.
 - Refined native-pixel forward-model run: [run #33](https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50048497189), artifact ID `17113956366`, SHA-256 `d7249d72aea12c53fbafc04c4a2a3231681dacd2b3dd02d4868e9748510b3557`.
 - Machine-readable outputs: `h2_lsf_validation_summary.json`, `h2_clean_line_fits.csv`, and `README.md` in the validation artifact.
 - Working branch only: `eso-project-f-uves-lsf`; `master` was not modified.
