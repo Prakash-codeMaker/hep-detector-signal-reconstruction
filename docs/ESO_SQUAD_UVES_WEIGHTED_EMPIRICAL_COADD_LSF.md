@@ -81,7 +81,7 @@ For a conservative summary, restrict the 69 accepted samples to those with at le
 - Velocity-profile standard deviation: median **2.373 km/s**, 16th–84th percentile **2.305–2.509 km/s**.
 - Integrated area in the separate blue and red wings beyond |v − centroid| = 10 km/s: median **0.103%**, 16th–84th percentile **0.031–0.149%**.
 
-The conservative selection intentionally excludes bands whose numerical kernel has too few empirical input/order kernels, even when the coadd itself has good output-pixel weight coverage. Many redder wavelengths have only three or fewer independent input/order profile kernels; their widths and particularly their wing fractions should be treated as exploratory, not as equally well constrained. The full per-wavelength table and sampled profiles are retained in the workflow artifact.
+The conservative selection intentionally excludes bands whose numerical kernel has too few empirical input/order kernels, even when the coadd itself has good output-pixel weight coverage. On the 20 wavelengths shared with the earlier 100 Å weight-only mixture, the forward-propagated median FWHM is 6.368 km/s versus 6.309 km/s for the band-weighted mixture, a median increase of approximately 1.84%. This modest difference is the measured effect of passing the empirical profile samples through the native-pixel redispersion operator before final mixing. Many redder wavelengths have only three or fewer independent input/order profile kernels; their widths and particularly their wing fractions should be treated as exploratory, not as equally well constrained. The full per-wavelength table and sampled profiles are retained in the workflow artifact.
 
 ## Interpretation and limitations
 
@@ -100,6 +100,7 @@ The next scientific milestone is an independent validation of the forward-propag
 - Profile extraction workflow run #19: https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/49999963962  
   Artifact ID: `17090966164`; SHA-256: `f2c0af56d6340b9244a806c6d18af45063e358983706b2b444c73cb70c537b7f`.
 - Native-pixel forward-model workflow run #20: https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50043601159
+  Artifact ID: `17110518352`; SHA-256: `6686d6ff990bedf3022cfd7290182845c754cdb35431c4d8f29784013abe1f1a`.
 - Weighted coadd workflow run #15: https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50000510430  
   Artifact ID: `17091806069`; SHA-256: `bd3d8adbd0fd6b727a3119b8e7ddb47a662900e9262f4c322dc4f13609f863aa`.
 - Main profile script: `scripts/eso_uves_empirical_lsf_profiles.py`.
