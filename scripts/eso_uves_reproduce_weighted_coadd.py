@@ -542,7 +542,9 @@ def main() -> None:
     env = os.environ.copy()
     env["UVES_COADD_WEIGHT_CSV"] = str(weights_csv.resolve())
     run_log = OUT / "uvpopler_reproduction.log"
-    run_checked([str(binary), "-save", "2", "-prefix", "reproduced", str(run_upl.resolve())],
+    # UVES_popler v1.00 limits the command-line input filename length;
+    # invoke the UPL by its short basename from its own working directory.
+    run_checked([str(binary), "-save", "2", "-prefix", "reproduced", run_upl.name],
                 RUN, env=env, log_path=run_log, timeout=3600)
     reproduced_fits = RUN / "reproduced.fits"
     reproduced_upl = RUN / "reproduced.upl"
