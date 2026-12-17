@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-check the native-pixel UVES coadd LSF with published clean H2 lines.
+"""[run-uves-h2-lsf-validation] Cross-check the native-pixel UVES coadd LSF with published clean H2 lines.
 
 The six J=3 transitions were identified as CLEAN by Rahmani et al. (2013),
 MNRAS 435, 861-878, Table B1 and Section 4. Their single-component fit gives
