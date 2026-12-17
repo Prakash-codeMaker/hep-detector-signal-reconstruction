@@ -198,7 +198,7 @@ def estimate_global_shift(wave, flux, err, solar_wave, solar_flux):
     weight = 1.0 / np.maximum(e, np.nanmedian(e) * 0.2) ** 2
     weight = np.minimum(weight, np.nanpercentile(weight, 90))
     obs_resid = f - 1.0
-    shifts = np.arange(-100.0, 100.01, 1.0)
+    shifts = np.arange(-200.0, 200.01, 1.0)
     scores = []
     for shift in shifts:
         ref = np.interp(
@@ -324,6 +324,7 @@ def main():
                 "candidate_lines": len(lines), "all_line_fits": len(fitted), "accepted_line_fits": len(quality_fitted),
                 "global_solar_velocity_shift_km_s": global_shift,
                 "global_cross_correlation_score": xcorr_score,
+                "global_shift_boundary_hit": bool(abs(global_shift) >= 199.0),
                 "median_fwhm_km_s": med_fwhm, "robust_scatter_fwhm_km_s": mad_fwhm,
                 "median_resolving_power": C_KMS / med_fwhm,
                 "published_R_candidates": pub_r,
@@ -341,6 +342,7 @@ def main():
                 "candidate_lines": len(lines), "all_line_fits": len(fitted), "accepted_line_fits": len(quality_fitted),
                 "global_solar_velocity_shift_km_s": global_shift,
                 "global_cross_correlation_score": xcorr_score,
+                "global_shift_boundary_hit": bool(abs(global_shift) >= 199.0),
             })
 
     with (OUT / "asteroid_solar_line_fits.csv").open("w", newline="", encoding="utf-8") as stream:
