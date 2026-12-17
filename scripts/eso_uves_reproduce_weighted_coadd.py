@@ -775,9 +775,20 @@ def build_native_pixel_forward_model(weights_path: Path, overlap_path: Path,
                 variance = float(np.trapz(((velocities - centroid) ** 2) * density, velocities))
                 sigma = math.sqrt(max(variance, 0.0))
                 fwhm = fwhm_from_profile(velocities, density)
-                wing = np.abs(velocities - centroid) >= 10.0
-                if np.count_nonzero(wing) >= 2:
-                    wing_fraction = float(np.trapz(density[wing], velocities[wing]))
+                # Integrate the blue and red wings independently. A single
+                # masked trapezoid would bridge the excluded line core and
+                # spuriously add its area to the wing statistic.
+                blue_wing = velocities <= centroid - 10.0
+                red_wing = velocities >= centroid + 10.0
+                wing_fraction = 0.0
+                if np.count_nonzero(blue_wing) >= 2:
+                    wing_fraction += float(np.trapz(
+                        density[blue_wing], velocities[blue_wing]
+                    ))
+                if np.count_nonzero(red_wing) >= 2:
+                    wing_fraction += float(np.trapz(
+                        density[red_wing], velocities[red_wing]
+                    ))
                 status = "forward_modelled_native_pixel_coadd_kernel"
                 for v, y, cov in zip(velocities, density, point_coverage):
                     profile_rows.append({
