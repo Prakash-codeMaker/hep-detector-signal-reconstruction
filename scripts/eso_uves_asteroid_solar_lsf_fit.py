@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fit asteroid reflected-solar spectra with a high-resolution solar template.
+"""Fit asteroid reflected-solar spectra with the high-resolution IAG solar template.
 
 The fitted width is a first-pass science-spectrum effective Gaussian LSF. It is
 not the definitive non-Gaussian LSF and must be interpreted with the stated
