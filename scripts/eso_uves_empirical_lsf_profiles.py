@@ -145,7 +145,10 @@ def main():
                 x=fval(rr[col["X"]]); y=fval(rr[col["Y"]])
                 wave=fval(rr[col["WAVEC"]]); width=fval(rr[col["XWIDTH"]]); disp=fval(rr[col["PIXEL"]])
                 if None in (x,y,wave,width,disp) or width<=0 or wave<=0 or disp==0: continue
-                raw.append({"x":x,"y":y,"x0":x-1.0,"row":int(round(y))-1,
+                row=int(round(y))-1
+                order_id=fval(rr[col["ORDER"]]) if "ORDER" in col else None
+                abs_order=fval(rr[col["ABSORDER"]]) if "ABSORDER" in col else None
+                raw.append({"x":x,"y":y,"x0":x-1.0,"row":row,"order_id":order_id,"abs_order":abs_order,
                             "wave_A":wave,"xwidth_sigma_pix":width,"pixel_A_per_pix":abs(disp)})
         nearest=nearest_distances(raw)
 
@@ -201,6 +204,8 @@ def main():
                     "upl_index":upl_index,"flux_file":flux_name,"wpol_file":wpol_name,"thar_file":thar_name,
                     "chip":chip,"wave_A":line["wave_A"],"x_table_1based":line["x"],
                     "y_table_1based":line["y"],"image_x0_zero_based":x0,"image_row_zero_based":row,
+                    "order_index_zero_based":line["row"],"line_table_order":line.get("order_id"),
+                    "line_table_absolute_order":line.get("abs_order"),
                     "xwidth_sigma_pix":line["xwidth_sigma_pix"],"line_table_fwhm_pix":expected,
                     "empirical_fwhm_pix":fwhm,"empirical_fwhm_km_s":empirical_fwhm_kms,
                     "line_table_fwhm_km_s":line_table_fwhm_kms,
@@ -222,8 +227,8 @@ def main():
                     if sampled_area<=0: continue
                     sampled=sampled/sampled_area
                     wave_bin=int(math.floor(line["wave_A"]/WAVE_BIN_A)*WAVE_BIN_A)
-                    profile_groups[("input",flux_name,chip,wave_bin)].append(sampled)
-                    profile_groups[("chip_all","ALL",chip,wave_bin)].append(sampled)
+                    profile_groups[("input",flux_name,chip,-1,wave_bin)].append(sampled)
+                    profile_groups[("order",flux_name,chip,row,wave_bin)].append(sampled)
             input_summaries.append({
                 "upl_index":upl_index,"flux_file":flux_name,"wpol_file":wpol_name,"thar_file":thar_name,
                 "chip":chip,"thar_image_shape":[nr,nc],"line_table_rows":len(table),
@@ -240,13 +245,14 @@ def main():
 
     kernel_rows=[]
     for key,profiles in sorted(profile_groups.items(),key=lambda x:str(x[0])):
-        kind,input_name,chip,wbin=key
+        kind,input_name,chip,order_index,wbin=key
         arr=np.asarray(profiles,dtype=float)
         med=np.median(arr,axis=0)
         p16=np.percentile(arr,16,axis=0); p84=np.percentile(arr,84,axis=0)
         for k,v in enumerate(VELOCITY_GRID):
             kernel_rows.append({
                 "kernel_type":kind,"input_file":input_name,"chip":chip,
+                "order_index_zero_based":order_index,
                 "wavelength_bin_min_A":wbin,"wavelength_bin_max_A":wbin+WAVE_BIN_A,
                 "velocity_offset_km_s":float(v),"median_kernel_density_per_km_s":float(med[k]),
                 "p16_kernel_density_per_km_s":float(p16[k]),"p84_kernel_density_per_km_s":float(p84[k]),
