@@ -70,6 +70,17 @@ def read_spectrum(path: Path):
     return wave, flux, error, valid, hdr
 
 
+def optional_float(row, key: str, default: float = 0.0) -> float:
+    raw = row.get(key, "")
+    if raw is None or str(raw).strip() == "":
+        return default
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if math.isfinite(value) else default
+
+
 def read_lsf_products(summary_path: Path, profiles_path: Path):
     if not summary_path.exists() or not profiles_path.exists():
         raise FileNotFoundError("Native-pixel forward LSF CSV products are missing")
@@ -78,16 +89,13 @@ def read_lsf_products(summary_path: Path, profiles_path: Path):
         for row in csv.DictReader(f):
             sample = int(round(float(row["sample_wavelength_A"])))
             summary[sample] = {
-                k: float(row[k]) for k in (
-                    "n_order_kernel_contributors",
-                    "mean_native_profile_weight_coverage",
-                    "p10_output_pixel_weight_coverage",
-                    "min_output_pixel_weight_coverage",
-                    "fwhm_km_s",
-                    "status",
-                ) if k != "status"
+                "n_order_kernel_contributors": optional_float(row, "n_order_kernel_contributors"),
+                "mean_native_profile_weight_coverage": optional_float(row, "mean_native_profile_weight_coverage"),
+                "p10_output_pixel_weight_coverage": optional_float(row, "p10_output_pixel_weight_coverage"),
+                "min_output_pixel_weight_coverage": optional_float(row, "min_output_pixel_weight_coverage"),
+                "fwhm_km_s": optional_float(row, "fwhm_km_s"),
+                "status": row.get("status", ""),
             }
-            summary[sample]["status"] = row["status"]
     profiles = {}
     with profiles_path.open(newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
@@ -114,6 +122,8 @@ def fine_kernel(sample: int, summary, profiles, model: str, scale: float):
     if sample not in profiles or sample not in summary:
         raise KeyError(f"No LSF kernel at sample {sample} A")
     info = summary[sample]
+    if info["status"] != "forward_modelled_native_pixel_coadd_kernel":
+        raise RuntimeError(f"LSF sample is not marked as a valid forward kernel at {sample} A")
     if info["n_order_kernel_contributors"] < 10:
         raise RuntimeError(f"Insufficient independent LSF contributors at {sample} A")
     if info["mean_native_profile_weight_coverage"] < 0.90:
