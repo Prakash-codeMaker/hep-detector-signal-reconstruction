@@ -652,7 +652,7 @@ def main() -> None:
         continuum = np.asarray(hdul[0].data[3], dtype=float)
 
     group_products = {}
-    fits = {}
+    fit_results = {}
     for cohort in COHORTS:
         products = build_epoch_products(cohort, flux_map, kernels, wave, continuum)
         fit = fit_cross_epoch_h2(cohort, products)
@@ -660,7 +660,7 @@ def main() -> None:
         products_serializable = {k: v for k, v in products.items()
                                  if k not in ("split_flux", "split_error", "split_valid", "summary_rows")}
         group_products[cohort] = products_serializable
-        fits[cohort] = fit
+        fit_results[cohort] = fit
 
     summary = {
         "status": "complete",
@@ -672,7 +672,7 @@ def main() -> None:
         },
         "provenance": provenance_meta,
         "cohorts": group_products,
-        "cross_epoch_h2_fits": fits,
+        "cross_epoch_h2_fits": fit_results,
         "limitations": [
             "The exposure groups and literature priors are non-overlapping by programme/time.",
             "The split spectra are reconstructed from per-order redispersed fluxes and inverse-variance weights accepted in the full 84-input coadd.",
@@ -686,7 +686,7 @@ def main() -> None:
         json.dumps(summary, indent=2, allow_nan=False), encoding="utf-8"
     )
     per_line_rows = []
-    for cohort, fit in fits.items():
+    for cohort, fit in fit_results.items():
         for line_id, pixels in fit.get("per_line_pixel_counts", {}).items():
             per_line_rows.append({"cohort": cohort, "line_id": line_id, "spectrum_pixels": pixels})
     if per_line_rows:
