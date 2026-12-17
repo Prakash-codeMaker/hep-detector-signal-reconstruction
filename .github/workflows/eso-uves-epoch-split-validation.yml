@@ -1,0 +1,47 @@
+name: ESO UVES disjoint-epoch H2 LSF cross-validation
+
+on:
+  push:
+    branches:
+      - eso-project-f-uves-lsf
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  epoch-split-h2-validation:
+    if: contains(github.event.head_commit.message, '[run-uves-epoch-split-validation]')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install FITS and optimization dependencies
+        run: python -m pip install --no-cache-dir 'numpy<2' astropy scipy
+      - name: Download refined native-pixel forward-model outputs
+        uses: actions/download-artifact@v4
+        with:
+          name: eso-uves-weighted-empirical-coadd-lsf
+          run-id: 50048497189
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .
+      - name: Download per-input/order empirical ThAr kernels
+        uses: actions/download-artifact@v4
+        with:
+          name: eso-uves-empirical-thar-velocity-kernels
+          run-id: 49999963962
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: empirical-kernels
+      - name: Reconstruct disjoint epoch spectra and validate H2 lines
+        run: python scripts/eso_uves_epoch_split_h2_lsf_validation.py
+      - name: Upload epoch-split validation tables and kernels
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eso-uves-epoch-split-h2-lsf-validation
+          path: epoch_split_h2_validation/
+          retention-days: 30
+          if-no-files-found: error
