@@ -159,6 +159,9 @@ def patch_upstream_source() -> None:
 
     makefile = SOURCE / "Makefile"
     mk = makefile.read_text(encoding="utf-8")
+    # The v1.00 dependency list hard-codes MacPorts header/library locations.
+    mk = mk.replace("/opt/local/include", "/usr/include")
+    mk = mk.replace("/opt/local/lib", "/usr/lib/x86_64-linux-gnu")
     replacements = {
         "SHELL": "/bin/bash",
         "CC": "gcc",
