@@ -3,7 +3,7 @@
 **Target:** J003023-181956 (SQUAD DR1 archive target label: he0027m1836)  
 **Working branch:** `eso-project-f-uves-lsf`  
 **Run date:** 2026-12-17  
-**Status:** native-pixel forward-propagated empirical ThAr response reconstructed at 100 Å reference wavelengths; a literature-informed H₂ science-line consistency check is complete but non-decisive; fully independent science-feature and slit-illumination validation remain open.
+**Status:** native-pixel forward-propagated empirical ThAr response reconstructed on a 25 Å grid over 3300–3800 Å (100 Å elsewhere). A finer-grid H₂ science-line consistency check is complete and finds the empirical and same-FWHM Gaussian kernels statistically indistinguishable; fully independent science-feature and slit-illumination validation remain open.
 
 ## What was reconstructed
 
@@ -65,7 +65,7 @@ The wing statistic is sensitive to sparse bands. For the 37 bands with at least 
 
 Compared with the earlier ±6-pixel extraction, the common-band median FWHM is stable (6.370 → 6.333 km/s; less than 1% change), while the median |v| ≥ 10 km/s fraction increases from 0.050% to 0.645%. This supports the concern that the narrower extraction window understated the empirical wings.
 
-## Native-pixel forward propagation through UVES_redispers
+## Baseline native-pixel forward propagation (100 Å reference grid)
 
 The first weight-aware product above mixed the empirical order kernels after aggregating order weights over 100 Å bands. That was a useful intermediate result, but it did not yet apply the redispersion operator to each empirical profile.
 
@@ -83,19 +83,37 @@ For a conservative summary, restrict the 69 accepted samples to those with at le
 
 The conservative selection intentionally excludes bands whose numerical kernel has too few empirical input/order kernels, even when the coadd itself has good output-pixel weight coverage. On the 20 wavelengths shared with the earlier 100 Å weight-only mixture, the forward-propagated median FWHM is 6.368 km/s versus 6.309 km/s for the band-weighted mixture, a median increase of approximately 1.84%. This modest difference is the measured effect of passing the empirical profile samples through the native-pixel redispersion operator before final mixing. Many redder wavelengths have only three or fewer independent input/order profile kernels; their widths and particularly their wing fractions should be treated as exploratory, not as equally well constrained. The full per-wavelength table and sampled profiles are retained in the workflow artifact.
 
+## Fine wavelength sampling around the H₂ features
+
+The H₂ science-line test initially used 100 Å reference centres. To avoid assigning a local LSF tens of Å away from an absorption line, the native-pixel exporter and Python weight grouping were extended to use **25 Å reference spacing from 3300 to 3800 Å** while retaining the original 100 Å spacing elsewhere. The reference centre is calculated from the coadd output wavelength in both the C overlap exporter and the Python contribution-weight grouping, so the selected samples remain aligned to the actual UVES_popler output pixels.
+
+The successful refined forward-model run is [workflow run #33](https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50048497189), artifact ID `17113956366`, SHA-256 `d7249d72aea12c53fbafc04c4a2a3231681dacd2b3dd02d4868e9748510b3557`. It exported **314,103 native-pixel overlap records**, used **163,826** with matching empirical order kernels, and covered **6,695 output pixels** across **87 reference wavelengths**. **83 of 87** references passed the automated forward-kernel, coverage and grid-continuity checks; four were rejected. The reproduced FITS completed its structural/numerical comparison with the archived coadd.
+
+Within 3300–3800 Å there are 20 fine-grid references; 19 have valid forward kernels. Restricting to samples with at least 10 distinct input/order kernels and at least 90% 10th-percentile output-pixel profile-weight coverage leaves **18 well-supported wavelength samples**. Their summary is:
+
+- FWHM: median **6.164 km/s**, 16th–84th percentile **5.966–6.375 km/s**.
+- FWHM-derived resolving power: median **48,633**, 16th–84th percentile **47,023–50,251**.
+- Velocity-profile standard deviation: median **2.990 km/s**, 16th–84th percentile **2.776–3.523 km/s**.
+- Integrated area in the separate blue and red wings beyond |v − centroid| = 10 km/s: median **0.698%**, 16th–84th percentile **0.328–1.425%**.
+- Median mean native-profile weight coverage is **0.9985**; the 10th-percentile output-pixel coverage is **1.0** for all 18 selected samples.
+
+The six H₂ line centres now use local reference wavelengths between 2.0 and 7.5 Å from each line centre, rather than the previous up-to-44 Å separation on the 100 Å grid. Their local kernels have 10–45 distinct input/order contributors, mean coverage from 0.9956 to 0.9988, and 10th-percentile output-pixel coverage of 1.0. Individual line references, local FWHM values and contributor counts are recorded in [ESO_SQUAD_UVES_H2_LSF_VALIDATION.md](ESO_SQUAD_UVES_H2_LSF_VALIDATION.md).
+
+The finer-grid H₂ fit uses 259 pixels. It yields (b=3.377) km/s and reduced \(\chi^2=1.726) with the empirical kernel, versus (b=3.411) km/s and reduced \(\chi^2=1.727) with the same-FWHM Gaussian. The BIC difference is only **−0.13** (empirical minus Gaussian); leave-one-line-out ΔBIC ranges from **−3.25 to +2.10** and changes sign. The empirical profile therefore has no robust measurable advantage over the Gaussian comparator in this test. Both models prefer an instrumental scale factor below one, which remains an unresolved systematic rather than a calibrated correction. See [ESO_SQUAD_UVES_H2_LSF_VALIDATION.md](ESO_SQUAD_UVES_H2_LSF_VALIDATION.md) for the fit method, complete line-by-line values, leave-one-out analysis and caveats.
+
 ## Interpretation and limitations
 
 This is a **weight-aware mixture of empirical extracted ThAr profiles**, tied to the actual final accepted UVES_popler order-level contribution weights. It is substantially more informative than averaging exposure resolving powers or using the scalar `ArcResolPower` field.
 
 It is not yet the exact effective LSF of the final science coadd:
-1. The native-pixel overlap and inverse-variance redispersion coefficients are now included explicitly. The remaining wavelength sampling limitation is that the response is evaluated at 100 Å reference centres rather than at every output pixel throughout the full spectrum.
+1. The native-pixel overlap and inverse-variance redispersion coefficients are included explicitly. The H₂ interval is sampled at 25 Å reference centres, while the rest of the spectrum remains at 100 Å. The response is still not calculated at every output pixel across the full spectrum.
 2. ThAr lamp illumination and science-object illumination of the slit/extraction can differ.
 3. Sparse bands, particularly at the reddest edge, have low line/order counts even when their normalized order-weight coverage is high.
-4. A literature-informed consistency check against six published clean H₂ J=3 transitions is complete. It does not decisively distinguish the empirical kernel from a same-FWHM Gaussian, and its leave-one-line-out ΔBIC changes sign. A genuinely independent narrow-feature validation is still required.
+4. A literature-informed consistency check against six published clean H₂ J=3 transitions has been repeated on the finer 25 Å grid. The empirical kernel and same-FWHM Gaussian are statistically indistinguishable (ΔBIC = −0.13), and leave-one-line-out ΔBIC changes sign. A genuinely independent narrow-feature validation is still required.
 
-A literature-informed check has now been performed using the six J=3 H₂ transitions marked CLEAN by Rahmani et al. (2013). Their published single-component analysis gives (b(J=3)=3.34\pm0.14) km/s. The 259-pixel fit gives (b=3.466) km/s with the empirical forward LSF and (b=3.418) km/s with the Gaussian comparator; both are close to the literature constraint. The empirical profile has only a modest full-sample BIC advantage ((\Delta\mathrm{BIC}=-2.58)), and the leave-one-line-out values range from −7.45 to +3.38, changing sign when L1P3 is omitted. Both reduced (\chi^2) values are about 1.7, and the fit prefers an instrumental scale factor below one. This is therefore a useful consistency check, **not a successful independent LSF validation**. The details and per-line data are documented in [ESO_SQUAD_UVES_H2_LSF_VALIDATION.md](ESO_SQUAD_UVES_H2_LSF_VALIDATION.md); the paper's six clean lines, its (b(J=3)) result, and its 19-exposure data set are described in [Rahmani et al. (2013)](https://doi.org/10.1093/mnras/stt1356).
+A literature-informed check has been performed using the six J=3 H₂ transitions marked CLEAN by Rahmani et al. (2013). Their published single-component analysis gives (b(J=3)=3.34\pm0.14) km/s. On the refined 25 Å grid, the 259-pixel fit gives (b=3.377) km/s with the empirical forward LSF and (b=3.411) km/s with the Gaussian comparator; both are close to the literature constraint, which is itself included as a prior. The empirical profile has a negligible full-sample BIC difference ((\Delta\mathrm{BIC}=-0.13)); leave-one-line-out values range from −3.25 to +2.10 and change sign. Both reduced (\chi^2) values are about 1.73, and both fits prefer a sub-unity instrumental scale. This is a useful consistency check, **not an independent validation of a non-Gaussian LSF advantage**. The initial 100 Å-grid run had (\Delta\mathrm{BIC}=-2.58), but this apparent modest preference is not retained on the finer grid. The details and per-line data are documented in [ESO_SQUAD_UVES_H2_LSF_VALIDATION.md](ESO_SQUAD_UVES_H2_LSF_VALIDATION.md); the paper's six clean lines, its (b(J=3)) result, and its 19-exposure data set are described in [Rahmani et al. (2013)](https://doi.org/10.1093/mnras/stt1356).
 
-The next scientific milestone remains an independent validation against a suitable narrow atomic or molecular feature with independently constrained intrinsic structure, ideally using the same exposure subset or a denser local LSF wavelength grid. The 100 Å reference grid can then be refined where the data support it.
+The next scientific milestone remains an independent validation against a suitable narrow atomic or molecular feature with independently constrained intrinsic structure, ideally using an exposure subset compatible with that validation dataset. The wavelength grid can then be refined further where the data support it.
 
 ## Reproduction references
 
