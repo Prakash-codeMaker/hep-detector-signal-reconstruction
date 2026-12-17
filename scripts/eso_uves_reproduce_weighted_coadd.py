@@ -214,14 +214,16 @@ def prepare_inputs() -> tuple[Path, Path]:
                 shutil.copy2(candidates[0], dest)
             row[key.lower()] = filename
             row[f"{key.lower()}_source"] = str(candidates[0].relative_to(ARCHIVE))
-        row["path"] = str(INPUTS.resolve())
+        # Keep UPL paths short: v1.00 stores them in fixed-size C buffers.
+        # The program runs with cwd=RUN, so "inputs/" resolves to INPUTS.
+        row["path"] = "inputs/"
         manifest.append(row)
 
     rewritten = []
     for line in upl_text.splitlines():
         if re.match(r"^\s*\d{3}_PATH\s*=", line):
             prefix = line.split("=", 1)[0]
-            line = f"{prefix}= {INPUTS.resolve()}/"
+            line = f"{prefix}= inputs/"
         rewritten.append(line)
     run_upl = RUN / "J003023-181956-reproduction.upl"
     run_upl.write_text("\n".join(rewritten) + "\n", encoding="utf-8")
