@@ -244,6 +244,27 @@ def main():
     empirical = fit_model(lines, summary, profiles, "empirical")
     gaussian = fit_model(lines, summary, profiles, "gaussian")
 
+    # Leave-one-line-out influence check: the kernel-shape preference should
+    # not be driven entirely by one transition or local continuum placement.
+    leave_one_out = []
+    for excluded in lines:
+        subset = [line for line in lines if line["id"] != excluded["id"]]
+        loo_empirical = fit_model(subset, summary, profiles, "empirical")
+        loo_gaussian = fit_model(subset, summary, profiles, "gaussian")
+        leave_one_out.append({
+            "excluded_line": excluded["id"],
+            "n_lines": len(subset),
+            "empirical_reduced_chi2": loo_empirical["reduced_chi2"],
+            "gaussian_reduced_chi2": loo_gaussian["reduced_chi2"],
+            "delta_bic_empirical_minus_gaussian": (
+                loo_empirical["bic"] - loo_gaussian["bic"]
+            ),
+            "empirical_b_km_s": loo_empirical["b_km_s"],
+            "gaussian_b_km_s": loo_gaussian["b_km_s"],
+            "empirical_instrumental_scale": loo_empirical["instrumental_scale"],
+            "gaussian_instrumental_scale": loo_gaussian["instrumental_scale"],
+        })
+
     per_line = []
     p = empirical["parameters"]
     idx = 2
@@ -280,6 +301,11 @@ def main():
         "fit_empirical_forward_lsf": empirical,
         "fit_gaussian_same_local_fwhm": gaussian,
         "delta_bic_empirical_minus_gaussian": empirical["bic"] - gaussian["bic"],
+        "leave_one_line_out": leave_one_out,
+        "leave_one_line_out_delta_bic_range": [
+            min(x["delta_bic_empirical_minus_gaussian"] for x in leave_one_out),
+            max(x["delta_bic_empirical_minus_gaussian"] for x in leave_one_out),
+        ],
         "interpretation": (
             "A negative delta BIC favours the forward-propagated empirical kernel over a Gaussian "
             "kernel with the same local FWHM; a positive value favours the Gaussian comparator. "
@@ -329,6 +355,7 @@ See h2_lsf_validation_summary.json and h2_clean_line_fits.csv.
         "empirical_reduced_chi2": empirical["reduced_chi2"],
         "gaussian_reduced_chi2": gaussian["reduced_chi2"],
         "delta_bic_empirical_minus_gaussian": summary_out["delta_bic_empirical_minus_gaussian"],
+        "leave_one_line_out": leave_one_out,
         "fitted_b_km_s": empirical["b_km_s"],
         "instrumental_scale": empirical["instrumental_scale"],
         "lines": per_line,
