@@ -82,7 +82,9 @@ jobs:
         run: python scripts/eso_uves_asteroid_phase3_download_probe.py
       - name: Fit asteroid spectra against high-resolution IAG solar atlas
         run: python scripts/eso_uves_asteroid_solar_lsf_fit.py
-      - name: Upload archive inventory, spectra, and solar LSF fit
+      - name: Match asteroid-associated raw ThAr arcs to exact QC1 arcfile records
+        run: python scripts/eso_uves_asteroid_arc_qc1_validation.py
+      - name: Upload archive inventory, spectra, solar LSF fit, and arc QC1 comparison
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -91,5 +93,6 @@ jobs:
             asteroid_lsf_results/
             asteroid_spectra_probe/
             asteroid_solar_lsf_fit/
+            asteroid_arc_qc1_validation/
           if-no-files-found: error
           retention-days: 30
