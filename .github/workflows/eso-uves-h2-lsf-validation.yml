@@ -25,7 +25,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: eso-uves-weighted-empirical-coadd-lsf
-          run-id: 50043601159
+          run-id: 50048497189
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: .
       - name: Fit published clean H2 J=3 lines with empirical and Gaussian LSFs
