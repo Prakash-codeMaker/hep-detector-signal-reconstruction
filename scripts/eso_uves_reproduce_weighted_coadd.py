@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import csv
 import json
+from array import array
 import math
 import os
 import re
@@ -318,7 +319,11 @@ def summarize_weights(path: Path) -> tuple[dict[str, Any], Path]:
         return {"status": "weights_csv_missing"}, OUT / "coadd_order_weight_summary_100A.csv"
     per_pixel: dict[int, float] = defaultdict(float)
     per_pixel_rows: dict[int, int] = defaultdict(int)
-    groups: dict[tuple[str, str, int, int], list[dict[str, float]]] = defaultdict(list)
+    # Use compact float buffers: the full run exports several million
+    # order/pixel rows, so per-row Python dictionaries waste substantial RAM.
+    groups: dict[tuple[str, str, int, int], list[array]] = defaultdict(
+        lambda: [array("d"), array("d"), array("d"), array("d")]
+    )
     total_rows = 0
     with path.open(newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
@@ -332,12 +337,11 @@ def summarize_weights(path: Path) -> tuple[dict[str, Any], Path]:
             chip = flux.rsplit("_", 1)[-1].split(".", 1)[0].upper()
             wbin = int(math.floor(wave / WAVE_BIN_A) * WAVE_BIN_A)
             key = (flux, chip, int(row["order_index_zero_based"]), wbin)
-            groups[key].append({
-                "fraction": frac,
-                "weight": float(row["inverse_variance_weight"]),
-                "scale": float(row["order_scale"]),
-                "r": float(row["redispersed_resolution"]),
-            })
+            group = groups[key]
+            group[0].append(frac)
+            group[1].append(float(row["inverse_variance_weight"]))
+            group[2].append(float(row["order_scale"]))
+            group[3].append(float(row["redispersed_resolution"]))
 
     sums = np.asarray(list(per_pixel.values()), dtype=float)
     summary_path = OUT / "coadd_order_weight_summary_100A.csv"
@@ -350,10 +354,10 @@ def summarize_weights(path: Path) -> tuple[dict[str, Any], Path]:
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
         for (flux, chip, order, wbin), vals in sorted(groups.items()):
-            frac = np.asarray([x["fraction"] for x in vals], dtype=float)
-            wt = np.asarray([x["weight"] for x in vals], dtype=float)
-            scale = np.asarray([x["scale"] for x in vals], dtype=float)
-            rr = np.asarray([x["r"] for x in vals], dtype=float)
+            frac = np.frombuffer(vals[0], dtype=np.float64)
+            wt = np.frombuffer(vals[1], dtype=np.float64)
+            scale = np.frombuffer(vals[2], dtype=np.float64)
+            rr = np.frombuffer(vals[3], dtype=np.float64)
             finite_r = rr[np.isfinite(rr) & (rr > 0)]
             writer.writerow({
                 "flux_file": flux, "chip": chip, "order_index_zero_based": order,
