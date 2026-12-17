@@ -1,0 +1,40 @@
+name: ESO UVES literature exposure-overlap audit
+
+on:
+  push:
+    branches:
+      - eso-project-f-uves-lsf
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  literature-exposure-overlap-audit:
+    if: contains(github.event.head_commit.message, '[run-uves-literature-overlap-audit]')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install FITS analysis dependencies
+        run: python -m pip install --no-cache-dir 'numpy<2' astropy
+      - name: Download reproduced SQUAD coadd with ExposureInfo provenance
+        uses: actions/download-artifact@v4
+        with:
+          name: eso-uves-weighted-empirical-coadd-lsf
+          run-id: 50048497189
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .
+      - name: Audit overlap with published H2 observing programmes
+        run: python scripts/eso_uves_literature_exposure_overlap_audit.py
+      - name: Upload overlap audit outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eso-uves-literature-exposure-overlap-audit
+          path: literature_exposure_overlap_audit/
+          retention-days: 30
+          if-no-files-found: error
