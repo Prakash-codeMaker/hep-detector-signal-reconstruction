@@ -133,8 +133,8 @@ def fit_one_line(center, global_shift, obs_wave, obs_flux, obs_err, solar_wave, 
             residual,
             x0=[2.4, 0.0, 1.0, 0.0, 1.0],
             bounds=(
-                [0.4, -120.0, 0.75, -0.20, 0.55],
-                [5.5, 120.0, 1.25, 0.20, 1.45],
+                [0.4, -8.0, 0.75, -0.20, 0.55],
+                [5.5, 8.0, 1.25, 0.20, 1.45],
             ),
             loss="soft_l1",
             f_scale=1.0,
@@ -159,6 +159,12 @@ def fit_one_line(center, global_shift, obs_wave, obs_flux, obs_err, solar_wave, 
 
     sigma_corrected = math.sqrt(max(sigma * sigma - FTS_SIGMA_KMS ** 2, 0.0))
     fwhm = 2.354820045 * sigma_corrected
+    quality_pass = (
+        abs(shift) <= 5.0
+        and 0.70 <= depth_scale <= 1.30
+        and chi2 <= 12.0
+        and (sigma_err is None or sigma_err <= 1.5)
+    )
     return {
         "solar_line_center_A": center,
         "sigma_fit_km_s": float(sigma),
@@ -169,6 +175,7 @@ def fit_one_line(center, global_shift, obs_wave, obs_flux, obs_err, solar_wave, 
         "depth_scale": float(depth_scale),
         "reduced_chi2": chi2,
         "n_pixels": int(resid.size),
+        "quality_flag": "pass" if quality_pass else "review",
     }
 
 
@@ -303,8 +310,9 @@ def main():
                 line_rows.append(fit)
                 fitted.append(fit)
 
-        if fitted:
-            widths = np.asarray([x["fwhm_km_s"] for x in fitted], dtype=float)
+        quality_fitted = [x for x in fitted if x.get("quality_flag") == "pass"]
+        if len(quality_fitted) >= 5:
+            widths = np.asarray([x["fwhm_km_s"] for x in quality_fitted], dtype=float)
             med_fwhm = float(np.median(widths))
             mad_fwhm = float(1.4826 * np.median(np.abs(widths - med_fwhm)))
             pub_refs = sorted(raw_ref_by_ob.get(obs_id, set()))
@@ -313,24 +321,24 @@ def main():
                 "dp_id": dp_id, "obs_id": obs_id, "object": object_name,
                 "date_obs": date_obs, "exptime_s": exptime,
                 "setting": setting, "status": "fit_complete",
-                "candidate_lines": len(lines), "accepted_line_fits": len(fitted),
+                "candidate_lines": len(lines), "all_line_fits": len(fitted), "accepted_line_fits": len(quality_fitted),
                 "global_solar_velocity_shift_km_s": global_shift,
                 "global_cross_correlation_score": xcorr_score,
                 "median_fwhm_km_s": med_fwhm, "robust_scatter_fwhm_km_s": mad_fwhm,
                 "median_resolving_power": C_KMS / med_fwhm,
                 "published_R_candidates": pub_r,
                 "median_published_R": float(np.median(pub_r)) if pub_r else None,
-                "median_reduced_chi2": float(np.median([x["reduced_chi2"] for x in fitted])),
-                "median_velocity_shift_km_s": float(np.median([x["velocity_shift_km_s"] for x in fitted])),
+                "median_reduced_chi2": float(np.median([x["reduced_chi2"] for x in quality_fitted])),
+                "median_velocity_shift_km_s": float(np.median([x["velocity_shift_km_s"] for x in quality_fitted])),
                 "median_sigma_error_km_s": float(np.nanmedian([
-                    x["sigma_error_km_s"] for x in fitted if x["sigma_error_km_s"] is not None
-                ])) if any(x["sigma_error_km_s"] is not None for x in fitted) else None,
+                    x["sigma_error_km_s"] for x in quality_fitted if x["sigma_error_km_s"] is not None
+                ])) if any(x["sigma_error_km_s"] is not None for x in quality_fitted) else None,
             })
         else:
             product_rows.append({
                 "dp_id": dp_id, "obs_id": obs_id, "object": object_name,
-                "date_obs": date_obs, "status": "no_accepted_line_fits",
-                "candidate_lines": len(lines), "accepted_line_fits": 0,
+                "date_obs": date_obs, "status": "insufficient_quality_line_fits",
+                "candidate_lines": len(lines), "all_line_fits": len(fitted), "accepted_line_fits": len(quality_fitted),
                 "global_solar_velocity_shift_km_s": global_shift,
                 "global_cross_correlation_score": xcorr_score,
             })
@@ -357,10 +365,12 @@ def main():
             "telluric_masks_A": TELLURIC_MASKS,
         },
         "method": (
-            "Fit local asteroid Phase-3 solar absorption windows with the IAG "
-            "disk-integrated solar flux atlas convolved by a Gaussian kernel. "
-            "Each line has its own velocity shift, continuum slope, and line-depth "
-            "nuisance parameter. The atlas FTS width is removed in quadrature."
+            "Cross-correlate each extracted asteroid spectrum against the IAG solar "
+            "atlas for a global Doppler shift, then fit local solar-line windows with "
+            "a Gaussian-convolved template. Per-line residual shifts are constrained "
+            "to +/-8 km/s; only lines passing depth, shift, chi-square, and uncertainty "
+            "checks contribute to product-level LSF summaries. The FTS width is removed "
+            "in quadrature."
         ),
         "n_phase3_products": len(files),
         "n_products_with_valid_fits": len(valid_products),
