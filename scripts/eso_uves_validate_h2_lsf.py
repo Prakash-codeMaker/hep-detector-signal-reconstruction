@@ -87,7 +87,7 @@ def read_lsf_products(summary_path: Path, profiles_path: Path):
     summary = {}
     with summary_path.open(newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
-            sample = int(round(float(row["sample_wavelength_A"])))
+            sample = float(row["sample_wavelength_A"])
             summary[sample] = {
                 "n_order_kernel_contributors": optional_float(row, "n_order_kernel_contributors"),
                 "mean_native_profile_weight_coverage": optional_float(row, "mean_native_profile_weight_coverage"),
@@ -99,7 +99,7 @@ def read_lsf_products(summary_path: Path, profiles_path: Path):
     profiles = {}
     with profiles_path.open(newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
-            sample = int(round(float(row["sample_wavelength_A"])))
+            sample = float(row["sample_wavelength_A"])
             obj = profiles.setdefault(sample, {"v": [], "p": []})
             obj["v"].append(float(row["velocity_offset_km_s"]))
             obj["p"].append(float(row["kernel_density_per_km_s"]))
@@ -158,9 +158,10 @@ def make_line_data(wave, flux, error, valid, line):
     mask = valid & (np.abs(v) <= 28.0)
     if np.count_nonzero(mask) < 20:
         raise RuntimeError(f"{line['id']}: only {np.count_nonzero(mask)} valid pixels")
-    nearest = int(round((center - 50.0) / 100.0) * 100 + 50)
-    # Keep the nearest reference centre but confirm it is actually in the
-    # native-pixel forward-model summary. The kernel is local to this band.
+    reference_step = 25.0 if 3300.0 <= center < 3800.0 else 100.0
+    nearest = math.floor(center / reference_step) * reference_step + reference_step / 2.0
+    # Match the forward-model reference grid: 25 A in the H2 region and
+    # 100 A elsewhere. The selected kernel is local to this reference cell.
     return {
         **line,
         "center_wave_A": center,
@@ -293,7 +294,7 @@ def main():
         "status": "complete",
         "target": "HE 0027-1836 / J003023-181956",
         "test": "published clean H2 J=3 absorption-line profile consistency check",
-        "validation_model_version": "h2_clean_line_convolution_v2_optional_coverage_guard",
+        "validation_model_version": "h2_clean_line_convolution_v3_fine_reference_grid",
         "literature_reference": "Rahmani et al. 2013, MNRAS 435, 861-878, doi:10.1093/mnras/stt1356",
         "literature_intrinsic_doppler_b_km_s": B_J3_KMS,
         "literature_intrinsic_doppler_b_uncertainty_km_s": B_J3_ERR_KMS,
