@@ -18,6 +18,8 @@ from __future__ import annotations
 import csv
 import json
 import math
+import re
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -179,13 +181,176 @@ def make_line_data(wave, flux, error, valid, line):
     }
 
 
-def residual_vector(params, line_data, summary, profiles, model, b_prior_kms, b_prior_err_kms):
+def match_literature_exposure_sets(fits_path: Path):
+    """Match literature exposure logs against the coadd ExposureInfo DP IDs.
+
+    Rahmani et al. (2013) Table 1 gives 19 exact UT start timestamps. The
+    Noterdaeme et al. (2007) observation section names programmes 072.A-0442,
+    073.A-0071 and 074.A-0201. This is a provenance match, not a claim that
+    either paper's fitted b value is statistically independent of the coadd.
+    """
+    expected_2013 = [
+        ("EXP01", "2010-07-13T07:59:03.56"),
+        ("EXP02", "2010-07-15T07:46:52.45"),
+        ("EXP03", "2010-08-09T06:33:45.04"),
+        ("EXP04", "2010-08-10T07:06:48.37"),
+        ("EXP05", "2010-08-19T07:45:02.18"),
+        ("EXP06", "2010-10-05T01:22:39.57"),
+        ("EXP07", "2011-10-31T02:30:27.36"),
+        ("EXP08", "2011-10-31T04:20:34.65"),
+        ("EXP09", "2011-11-01T02:10:20.43"),
+        ("EXP10", "2011-11-02T01:57:51.97"),
+        ("EXP11", "2011-11-03T02:03:07.21"),
+        ("EXP12", "2011-11-04T00:36:35.75"),
+        ("EXP13", "2011-11-04T02:33:35.34"),
+        ("EXP14", "2012-07-16T08:19:06.35"),
+        ("EXP15", "2012-07-25T07:34:12.34"),
+        ("EXP16", "2012-08-14T06:22:02.87"),
+        ("EXP17", "2012-08-16T05:57:14.67"),
+        ("EXP18", "2012-08-16T07:54:15.53"),
+        ("EXP19", "2012-08-22T07:37:54.22"),
+    ]
+    older_programmes = {"072.A-0442", "073.A-0071", "074.A-0201"}
+    archive_rows = {}
+    with fits.open(fits_path, memmap=False) as hdul:
+        if "ExposureInfo" not in hdul:
+            raise RuntimeError("FITS has no ExposureInfo table")
+        table = hdul["ExposureInfo"].data
+        for row in table:
+            archive = str(row["ArchiveFileName"]).strip()
+            programme_raw = str(row["ProgramID"]).strip()
+            programme = programme_raw.split("(")[0]
+            if not archive or archive.lower() == "none":
+                continue
+            archive_rows[archive] = {
+                "archive_file": archive,
+                "program_id": programme,
+                "program_run": programme_raw,
+                "ut_date": str(row["UTDate"]).strip(),
+                "exptime_s": float(row["ExpTime"]),
+                "cenwav_nm": int(row["CenWav"]),
+            }
+
+    def parse_archive_time(filename):
+        match = re.search(r"UVES\.(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+)\.fits$", filename)
+        if not match:
+            return None
+        return datetime.fromisoformat(match.group(1))
+
+    parsed = []
+    for record in archive_rows.values():
+        stamp = parse_archive_time(record["archive_file"])
+        if stamp is not None:
+            record["timestamp"] = stamp
+            parsed.append(record)
+
+    rahmani_rows = []
+    for exposure_id, stamp_text in expected_2013:
+        expected = datetime.fromisoformat(stamp_text)
+        same_date = [
+            record for record in parsed
+            if record["timestamp"].date() == expected.date()
+            and record["program_id"] == "185.A-0745"
+        ]
+        nearest = sorted(
+            same_date,
+            key=lambda record: abs((record["timestamp"] - expected).total_seconds())
+        )
+        exact = nearest[0] if nearest else None
+        delta = abs((exact["timestamp"] - expected).total_seconds()) if exact else None
+        matched = exact is not None and delta <= 0.05
+        # The coadd has two UVES arm/setup DP IDs around each published start.
+        associated = [
+            record for record in same_date
+            if abs((record["timestamp"] - expected).total_seconds()) <= 20.0
+        ]
+        rahmani_rows.append({
+            "paper": "Rahmani et al. 2013 Table 1",
+            "exposure_id": exposure_id,
+            "published_utc_start": stamp_text,
+            "matched": matched,
+            "match_delta_seconds": delta if delta is not None else "",
+            "archive_file": exact["archive_file"] if matched else "",
+            "program_id": exact["program_id"] if matched else "",
+            "coadd_archive_products_within_20s": ";".join(
+                record["archive_file"] for record in sorted(
+                    associated, key=lambda item: item["timestamp"]
+                )
+            ),
+            "n_associated_archive_products": len(associated),
+        })
+
+    older_rows = [
+        {
+            "paper": "Noterdaeme et al. 2007 cited archive programme",
+            "exposure_id": "",
+            "published_utc_start": record["timestamp"].isoformat(),
+            "matched": True,
+            "match_delta_seconds": "",
+            "archive_file": record["archive_file"],
+            "program_id": record["program_id"],
+            "coadd_archive_products_within_20s": record["archive_file"],
+            "n_associated_archive_products": 1,
+            "exptime_s": record["exptime_s"],
+            "cenwav_nm": record["cenwav_nm"],
+        }
+        for record in sorted(parsed, key=lambda item: item["timestamp"])
+        if record["program_id"] in older_programmes
+    ]
+
+    programme_counts = {
+        programme: sum(1 for record in archive_rows.values()
+                       if record["program_id"] == programme)
+        for programme in sorted(older_programmes)
+    }
+    all_programme_products = sum(programme_counts.values())
+    rahmani_matches = sum(bool(row["matched"]) for row in rahmani_rows)
+    rahmani_associated = sum(int(row["n_associated_archive_products"]) for row in rahmani_rows)
+    summary = {
+        "exposure_info_rows": int(len(table)),
+        "unique_archive_dp_ids_in_coadd": int(len(archive_rows)),
+        "rahmani_2013_table1_expected_exposures": len(expected_2013),
+        "rahmani_2013_exact_timestamp_matches": rahmani_matches,
+        "rahmani_2013_timestamp_tolerance_seconds": 0.05,
+        "rahmani_2013_associated_archive_products_within_20s": rahmani_associated,
+        "noterdaeme_2007_cited_programmes_present": sorted(
+            programme for programme, count in programme_counts.items() if count > 0
+        ),
+        "noterdaeme_2007_archive_dp_id_count_from_cited_programmes": all_programme_products,
+        "noterdaeme_2007_dp_ids_by_programme": programme_counts,
+        "interpretation": (
+            "The SQUAD coadd's ExposureInfo table contains all 19 Rahmani et al. (2013) "
+            "Table 1 start timestamps and archive products from all three programmes cited "
+            "by Noterdaeme et al. (2007). The published intrinsic-width constraints are "
+            "therefore based on overlapping underlying UVES observations and are not "
+            "independent priors for this coadd."
+        ),
+    }
+    out_2013 = OUT / "rahmani_2013_exposure_timestamp_matches.csv"
+    out_2007 = OUT / "noterdaeme_2007_programme_archive_products.csv"
+    with out_2013.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rahmani_rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(rahmani_rows)
+    with out_2007.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(older_rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(older_rows)
+    summary["outputs"] = {
+        "rahmani_2013_timestamp_matches": str(out_2013.relative_to(ROOT)),
+        "noterdaeme_2007_programme_archive_products": str(out_2007.relative_to(ROOT)),
+    }
+    return summary
+
+
+def residual_vector(params, line_data, summary, profiles, model,
+                    b_prior_kms, b_prior_err_kms, use_prior=True):
     # Shared b and instrumental scale; per-line optical depth, centroid shift,
-    # and local affine continuum. A literature b prior regularizes the
-    # instrumental/intrinsic-width degeneracy.
+    # and local affine continuum. Literature priors are optional because the
+    # cited papers use exposures that overlap this coadd.
     b_kms = float(params[0])
     scale = float(params[1])
-    out = [(b_kms - b_prior_kms) / b_prior_err_kms]
+    out = [(b_kms - b_prior_kms) / b_prior_err_kms] if use_prior else []
     idx = 2
     for line in line_data:
         log_tau, vshift, c0, c1 = params[idx:idx + 4]
@@ -200,26 +365,34 @@ def residual_vector(params, line_data, summary, profiles, model, b_prior_kms, b_
 
 
 def fit_model(line_data, summary, profiles, model,
-              b_prior_kms=B_J3_KMS, b_prior_err_kms=B_J3_ERR_KMS):
-    x0 = [b_prior_kms, 1.0]
-    lower = [2.0, 0.60]
-    upper = [5.0, 1.50]
+              b_prior_kms=B_J3_KMS, b_prior_err_kms=B_J3_ERR_KMS,
+              use_prior=True):
+    # No-prior fits use a broad positive intrinsic-width interval and expose
+    # the b--instrumental-scale degeneracy instead of importing a result from
+    # a literature spectrum that is part of the same SQUAD coadd.
+    initial_b = b_prior_kms if use_prior else 3.5
+    x0 = [initial_b, 1.0]
+    lower = [2.0 if use_prior else 0.5, 0.60]
+    upper = [5.0 if use_prior else 8.0, 1.50]
     for line in line_data:
         x0.extend([math.log(0.3), 0.0, 1.0, 0.0])
         lower.extend([-7.0, -5.0, 0.80, -0.15])
         upper.extend([4.0, 5.0, 1.20, 0.15])
     result = least_squares(
         residual_vector, np.asarray(x0), bounds=(np.asarray(lower), np.asarray(upper)),
-        args=(line_data, summary, profiles, model, b_prior_kms, b_prior_err_kms), max_nfev=3000,
+        args=(line_data, summary, profiles, model, b_prior_kms, b_prior_err_kms, use_prior), max_nfev=3000,
         loss="linear", x_scale="jac",
     )
     residual = residual_vector(result.x, line_data, summary, profiles, model,
-                               b_prior_kms, b_prior_err_kms)
-    # The optimizer includes the literature prior as a regularization term,
-    # but the prior is not an observed spectral pixel. Exclude it from the
-    # data chi-square and BIC so the model comparison is based on the spectrum.
+                               b_prior_kms, b_prior_err_kms, use_prior)
+    # The no-prior model is the primary fit because the published values use
+    # overlapping exposures. Prior-regularized fits are retained as sensitivity
+    # tests, but their BIC uses only the spectral residual, never the prior.
     objective_chi2 = float(np.sum(residual ** 2))
-    prior_chi2 = float(((float(result.x[0]) - b_prior_kms) / b_prior_err_kms) ** 2)
+    prior_chi2 = (
+        float(((float(result.x[0]) - b_prior_kms) / b_prior_err_kms) ** 2)
+        if use_prior else 0.0
+    )
     spectral_chi2 = max(objective_chi2 - prior_chi2, 0.0)
     ndata = int(sum(line["n_pixels"] for line in line_data))
     npar = int(len(result.x))
@@ -232,8 +405,10 @@ def fit_model(line_data, summary, profiles, model,
         "instrumental_scale": float(result.x[1]),
         "chi2": spectral_chi2,
         "spectral_chi2": spectral_chi2,
+        "prior_used_for_optimization": bool(use_prior),
         "prior_chi2_not_counted_as_data": prior_chi2,
         "total_objective_chi2_including_prior": objective_chi2,
+        "intrinsic_b_bounds_km_s": [0.5, 8.0] if not use_prior else [2.0, 5.0],
         "ndata": ndata,
         "n_parameters": npar,
         "dof": dof,
@@ -270,6 +445,24 @@ def main():
     gaussian_2007 = fit_model(
         lines, summary, profiles, "gaussian", B_J3_2007_KMS, B_J3_2007_ERR_KMS
     )
+
+    # Primary unconstrained fits: both cited b values derive from observations
+    # that are present in this SQUAD coadd, so they are not independent priors.
+    empirical_no_prior = fit_model(lines, summary, profiles, "empirical", use_prior=False)
+    gaussian_no_prior = fit_model(lines, summary, profiles, "gaussian", use_prior=False)
+
+    # Exact exposure provenance cross-match against the FITS ExposureInfo table.
+    exposure_overlap = match_literature_exposure_sets(FITS_PATH)
+    if exposure_overlap["rahmani_2013_exact_timestamp_matches"] != 19:
+        raise RuntimeError(
+            "Expected 19/19 Rahmani Table 1 exposure timestamps to match; found "
+            f"{exposure_overlap['rahmani_2013_exact_timestamp_matches']}"
+        )
+    if exposure_overlap["noterdaeme_2007_archive_dp_id_count_from_cited_programmes"] != 18:
+        raise RuntimeError(
+            "Expected 18 coadd archive DP IDs from the three Noterdaeme programmes; found "
+            f"{exposure_overlap['noterdaeme_2007_archive_dp_id_count_from_cited_programmes']}"
+        )
 
     # Leave-one-line-out influence check: the kernel-shape preference should
     # not be driven entirely by one transition or local continuum placement.
@@ -350,11 +543,17 @@ def main():
         "alternative_prior_intrinsic_doppler_b_uncertainty_km_s": B_J3_2007_ERR_KMS,
         "alternative_prior_is_sensitivity_test_not_independent_validation": True,
         "n_clean_lines": len(lines),
-        "fit_empirical_forward_lsf": empirical,
-        "fit_gaussian_same_local_fwhm": gaussian,
+        "exposure_provenance_crossmatch": exposure_overlap,
+        "primary_no_prior_fit_empirical_forward_lsf": empirical_no_prior,
+        "primary_no_prior_fit_gaussian_same_local_fwhm": gaussian_no_prior,
+        "primary_no_prior_delta_bic_empirical_minus_gaussian": (
+            empirical_no_prior["bic"] - gaussian_no_prior["bic"]
+        ),
+        "fit_empirical_forward_lsf_2013_literature_prior_sensitivity": empirical,
+        "fit_gaussian_same_local_fwhm_2013_literature_prior_sensitivity": gaussian,
         "delta_bic_empirical_minus_gaussian": empirical["bic"] - gaussian["bic"],
-        "alternative_2007_prior_fit_empirical_forward_lsf": empirical_2007,
-        "alternative_2007_prior_fit_gaussian_same_local_fwhm": gaussian_2007,
+        "alternative_2007_prior_fit_empirical_forward_lsf_sensitivity": empirical_2007,
+        "alternative_2007_prior_fit_gaussian_same_local_fwhm_sensitivity": gaussian_2007,
         "alternative_2007_prior_delta_bic_empirical_minus_gaussian": (
             empirical_2007["bic"] - gaussian_2007["bic"]
         ),
@@ -369,15 +568,16 @@ def main():
             max(x["delta_bic_empirical_minus_gaussian"] for x in leave_one_out),
         ],
         "model_comparison_statistic": (
-            "BIC is calculated from the spectral-pixel chi-square only. The literature prior is used "
-            "to regularize the fit but is excluded from the spectral chi-square, reduced chi-square "
-            "and BIC because it is not an observed spectral pixel."
+            "The primary empirical-vs-Gaussian comparison is the no-prior fit because both cited "
+            "literature exposure sets are present in this coadd. Prior-regularized results are "
+            "sensitivity fits only; their literature prior penalty is excluded from spectral "
+            "chi-square, reduced chi-square and BIC, but their fitted parameters remain prior-influenced."
         ),
         "interpretation": (
             "The primary 2013 prior is Rahmani et al. (2013). A separate sensitivity fit also uses "
             "the 2007 published b(J=3)=3.77+/-0.07 km/s from earlier UVES observations of the "
             "same absorber. This alternative prior is not an independent LSF validation because "
-            "the SQUAD DR1 coadd may include some of the 2004 archive exposures used in the 2007 study. "
+            "the ExposureInfo cross-match confirms that the SQUAD DR1 coadd contains all three 2007 cited programme IDs and the 18 associated archive DP IDs. "
             "A negative delta BIC favours the forward-propagated empirical kernel over a Gaussian "
             "kernel with the same local FWHM; a positive value favours the Gaussian comparator. "
             "The fitted intrinsic b is regularized by the literature value. Because the literature "
@@ -416,21 +616,27 @@ b and an instrumental scale factor. The two instrumental models are (1) the
 native-pixel forward-propagated empirical LSF and (2) a Gaussian with the same
 local FWHM.
 
-This is a literature-informed consistency check, not a fully
-independent instrument calibration. Both literature widths are used as
-regularization priors, not additional observed pixels. The reported spectral
-chi-square and BIC exclude the prior residual. The older 2004 observations
-may overlap the SQUAD DR1 coadd exposure set, so an exact archive-ID match is
-required before treating the two priors as independent data constraints.
+The FITS ExposureInfo table is cross-matched to both publications.
+All 19 Rahmani et al. (2013) Table 1 start times match an archive DP ID in the
+coadd, and 18 archive DP IDs from all three programmes cited by Noterdaeme
+et al. (2007) are also present. Thus neither literature width is an
+independent prior for this coadd. The primary fit is unregularized; the two
+literature-width fits are retained as sensitivity tests only. For those
+sensitivity fits, the prior penalty is excluded from spectral chi-square
+and BIC, but the best-fit parameters remain influenced by the prior.
 
-See h2_lsf_validation_summary.json and h2_clean_line_fits.csv.
+Exposure cross-match tables are written to rahmani_2013_exposure_timestamp_matches.csv and noterdaeme_2007_programme_archive_products.csv. See h2_lsf_validation_summary.json and h2_clean_line_fits.csv.
 """
     (OUT / "README.md").write_text(readme, encoding="utf-8")
     print(json.dumps({
         "status": summary_out["status"],
-        "empirical_reduced_chi2": empirical["reduced_chi2"],
-        "gaussian_reduced_chi2": gaussian["reduced_chi2"],
-        "delta_bic_empirical_minus_gaussian": summary_out["delta_bic_empirical_minus_gaussian"],
+        "no_prior_empirical_fit": empirical_no_prior,
+        "no_prior_gaussian_fit": gaussian_no_prior,
+        "no_prior_delta_bic": summary_out["primary_no_prior_delta_bic_empirical_minus_gaussian"],
+        "exposure_provenance_crossmatch": exposure_overlap,
+        "empirical_2013_prior_sensitivity": empirical,
+        "gaussian_2013_prior_sensitivity": gaussian,
+        "delta_bic_empirical_minus_gaussian_2013_prior_sensitivity": summary_out["delta_bic_empirical_minus_gaussian"],
         "alternative_2007_prior_empirical": empirical_2007,
         "alternative_2007_prior_gaussian": gaussian_2007,
         "alternative_2007_prior_delta_bic": summary_out["alternative_2007_prior_delta_bic_empirical_minus_gaussian"],
