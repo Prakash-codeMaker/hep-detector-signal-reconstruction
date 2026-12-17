@@ -21,7 +21,7 @@ jobs:
           python-version: "3.11"
       - name: Install FITS and optimization dependencies
         run: python -m pip install --no-cache-dir "numpy<2" astropy scipy
-      - name: Download native-pixel forward-model result (run 20)
+      - name: Download refined native-pixel forward-model result (25-A H2 grid)
         uses: actions/download-artifact@v4
         with:
           name: eso-uves-weighted-empirical-coadd-lsf
