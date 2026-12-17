@@ -8,7 +8,10 @@ not a fully independent instrument calibration: the publication used related
 UVES observations of the same target and assumed an instrumental resolution.
 
 Inputs are the reproduced UVES_popler FITS spectrum and the native-pixel
-forward-propagated empirical LSF products from workflow run 20.
+forward-propagated empirical LSF products from refined workflow run 33.
+The fit compares the 2013 intrinsic-width prior with an alternative 2007
+published J=3 width as a sensitivity test; it does not assume the two studies
+are independent of the full SQUAD exposure set.
 """
 from __future__ import annotations
 
