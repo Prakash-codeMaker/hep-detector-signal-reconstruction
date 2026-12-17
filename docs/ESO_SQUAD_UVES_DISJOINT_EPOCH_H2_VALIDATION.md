@@ -5,7 +5,7 @@
 **Validation:** [workflow run #15](https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50061365008)  
 **Artifact:** `eso-uves-epoch-split-h2-lsf-validation`, ID `17119962100`  
 **Artifact SHA-256:** `baf657345396bca28ab5fd078c4894fefc6e495b3c35a77ae6199ae26f660cfd`  
-**Status:** disjoint-exposure cross-validation completed; model-choice sensitivity shows no robust empirical-kernel advantage.
+**Status:** both inherited-weight and independently re-reduced disjoint-epoch tests completed; neither establishes a robust empirical-kernel advantage.
 
 ## Purpose and exposure split
 
@@ -54,6 +54,58 @@ The two-component (Deltamathrm{BIC}) is **+0.992** for 2003–2004 and **+0.626*
 
 The kernel-shape preference therefore depends on the intrinsic absorber model: the apparent empirical advantage under the single-component assumption disappears when a second velocity component is allowed. This is evidence against claiming a robust non-Gaussian science-LSF advantage from these H₂ lines.
 
+
+## Independent epoch-specific UVES_popler reductions
+
+The follow-up experiment has now completed successfully in [workflow run #2](https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50062463835). It creates two **separate UVES_popler v1.00 reductions** rather than partitioning the full-coadd contributions. The subset UPLs retain the input settings but reset `Number_of_actions=0`: the archived action history refers to the original 84-spectrum indexing and caused a segmentation fault when replayed against compactly reindexed subsets. With the stale action history removed, UVES_popler recalculates each subset's own order scaling, large-error rejection, sigma clipping, continuum fitting, native-pixel redispersion and final accepted contribution weights.
+
+**Run output:** artifact `eso-uves-independent-epoch-coadd-lsf-validation`, ID `17121271455`, SHA-256 `632969317c962d96f606f5024c2458fe29894edd358fdf420a115ba9235125c3`.
+
+### Independent native-pixel LSF reconstruction
+
+| Diagnostic | 2003–2004 archive subset | 2010–2012 recent subset |
+|---|---:|---:|
+| Input extracted spectra | 27 | 57 |
+| Final accepted order-to-output-pixel weights | 1,440,553 | 3,656,265 |
+| Native-pixel overlap rows exported | 74,727 | 239,336 |
+| Native-pixel overlap rows used in kernels | 48,526 | 150,311 |
+| Valid wavelength-reference kernels | 84 / 87 | 45 / 47 |
+| Median FWHM across valid reference kernels (km/s) | 6.5921 | 6.0185 |
+| 16th–84th percentile FWHM (km/s) | 6.3496–7.0286 | 5.8169–6.3760 |
+| Median resolving power from FWHM | 45,478 | 49,812 |
+| Median input/order kernels per reference wavelength | 6 | 19 |
+
+The older subset's full-grid minimum mean profile-weight coverage is 0.9178 and its minimum 10th-percentile output-pixel coverage is 0.9113; the recent subset's corresponding minima are 0.9976 and 1.0. The older subset has fewer ThAr order kernels per wavelength, so its broader and more variable LSF estimates have visibly lower empirical-profile support. These epoch summaries should not be collapsed into a single instrumental constant or interpreted as a pure temporal change without accounting for their different exposures, order coverage and profile counts.
+
+At the six clean H₂ line references, all local kernels pass the per-pixel coverage threshold. The local line widths are:
+
+| H₂ line | Reference (Å) | 2003–2004 FWHM (km/s) | Older order kernels | 2010–2012 FWHM (km/s) | Recent order kernels |
+|---|---:|---:|---:|---:|---:|
+| L10P3 | 3362.5 | 6.1390 | 5 | 6.0185 | 18 |
+| W0Q3 | 3437.5 | 6.0553 | 7 | 5.9227 | 19 |
+| L5R3 | 3537.5 | 6.5052 | 6 | 5.9477 | 19 |
+| L4P3 | 3587.5 | 6.7366 | 6 | 5.8187 | 19 |
+| L2P3 | 3687.5 | 5.9813 | 11 | 5.7557 | 37 |
+| L1P3 | 3737.5 | 6.6105 | 6 | 5.8397 | 19 |
+
+The median H₂-reference FWHM is 6.3221 km/s (R≈47,420) in the older subset and 5.8812 km/s (R≈50,975) in the recent subset. All six recent reference kernels have 100% mean profile-weight coverage and 100% 10th-percentile output-pixel coverage. The older subset's six line references have mean profile-weight coverage between 0.9926 and 0.9978 and 10th-percentile output-pixel coverage of 1.0; its smaller kernel counts (5–11) remain a limitation.
+
+### Science-feature fit with the independent subset spectra
+
+The H₂ fits use the separately reduced subset spectra, the matching subset-specific forward LSFs, **no literature intrinsic-width prior**, and a fixed native instrumental scale of 1.0. The empirical profile is compared to a Gaussian with the same local FWHM. BIC is calculated from observed spectral pixels only.
+
+| Epoch / model | Empirical BIC | Same-FWHM Gaussian BIC | ΔBIC (empirical − Gaussian) | Interpretation |
+|---|---:|---:|---:|---|
+| 2003–2004, one component | 514.455 | 518.061 | −3.605 | Empirical favoured modestly |
+| 2010–2012, one component | 491.666 | 486.280 | +5.386 | Gaussian favoured |
+| 2003–2004, two components | 541.509 | 539.723 | +1.786 | Gaussian favoured slightly |
+| 2010–2012, two components | 506.640 | 505.414 | +1.226 | Gaussian favoured slightly |
+
+The one-component result is inconsistent between epochs. Its leave-one-line-out ΔBIC range is −4.973 to +0.181 for 2003–2004, changing sign, while all six recent-epoch leave-one-line-out tests favour the Gaussian (ΔBIC +2.957 to +5.688). Allowing two velocity components removes the apparent empirical-kernel advantage in both independently reduced epochs. The two-component differences are small and should be described as slight Gaussian preferences, not strong evidence against all possible non-Gaussian structure.
+
+The independent result therefore does **not** demonstrate a reproducible science-spectrum improvement from the non-Gaussian empirical kernel. It instead shows that the model preference depends on how the absorber's intrinsic velocity structure is represented. The independent reductions resolve the inherited-scaling/clipping limitation of the earlier split test, but they do not address the remaining same-instrument ThAr-versus-science slit-illumination systematic or provide an external sightline/instrument validation.
+
+
 ## Interpretation
 
 1. The data split removes direct overlap between the epoch's H₂ pixels and the opposite-epoch published (b) constraint.
@@ -70,6 +122,7 @@ The kernel-shape preference therefore depends on the intrinsic absorber model: t
 - Workflow: `.github/workflows/eso-uves-epoch-split-validation.yml`.
 - Successful run #15: [GitHub Actions](https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50061365008); artifact ID `17119962100`; SHA-256 `baf657345396bca28ab5fd078c4894fefc6e495b3c35a77ae6199ae26f660cfd`.
 - The script reporting typo was fixed in commit `26f2d9d34b34fdb54e0e11f7018ceeb8662d7aa7`; run #14 succeeded.
-- Stronger follow-up: `scripts/eso_uves_independent_epoch_coadd_validation.py` and `.github/workflows/eso-uves-independent-epoch-coadd-validation.yml` independently rerun the two subset UPLs with action history reset, recalculating per-order scales, clipping, continuum and native overlap weights. That workflow is still being validated; no results from it are included here.
+- Independent subset-reduction script: `scripts/eso_uves_independent_epoch_coadd_validation.py`.
+- Independent subset-reduction workflow: `.github/workflows/eso-uves-independent-epoch-coadd-validation.yml`; successful run #2: [GitHub Actions](https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50062463835), artifact ID `17121271455`, SHA-256 `632969317c962d96f606f5024c2458fe29894edd358fdf420a115ba9235125c3`.
 - Literature reference: Rahmani et al. (2013), [MNRAS 435, 861–878](https://doi.org/10.1093/mnras/stt1356).
 - Working branch only: `eso-project-f-uves-lsf`; `master` was not modified.
