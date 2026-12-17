@@ -105,11 +105,11 @@ def main() -> None:
                 rt, rd, rexp, rslit, rres = ref
                 if rt != target or rd != obs_date or abs(obs_exptime - rexp) > 1.5:
                     continue
-                if obs_slit == obs_slit and abs(obs_slit - rslit) > 0.05:
-                    continue
                 item["published_log_match_candidates"].append({
                     "target": rt, "date": rd, "exptime_s": rexp,
-                    "slit_arcsec": rslit, "published_R": rres
+                    "slit_arcsec": rslit, "published_R": rres,
+                    "archive_slit_arcsec": obs_slit if obs_slit == obs_slit else None,
+                    "slit_match": bool(obs_slit == obs_slit and abs(obs_slit - rslit) <= 0.05)
                 })
         except (TypeError, ValueError):
             pass
@@ -157,6 +157,34 @@ def main() -> None:
     else:
         obs_query = None
 
+    # Link Phase-3 reduced spectra to the raw science OBs by the shared ESO
+    # observation-block identifier. This is stronger than object/date coincidence.
+    raw_ob_by_id = {}
+    for raw in rows:
+        obid = str(raw.get("ob_id") or "")
+        if obid:
+            raw_ob_by_id.setdefault(obid, []).append(raw)
+    obscore_joined = []
+    for product in obscore_rows:
+        obs_id = str(product.get("obs_id") or "")
+        linked_raw = raw_ob_by_id.get(obs_id, [])
+        if linked_raw:
+            obscore_joined.append({
+                "phase3_dp_id": product.get("dp_id"),
+                "phase3_target": product.get("target_name"),
+                "phase3_obs_id": obs_id,
+                "phase3_snr": product.get("snr"),
+                "phase3_em_min_m": product.get("em_min"),
+                "phase3_em_max_m": product.get("em_max"),
+                "phase3_access_url": product.get("access_url"),
+                "raw_dp_ids": [x.get("dp_id") for x in linked_raw],
+                "raw_arms": [x.get("arm_name") for x in linked_raw],
+                "raw_targets": sorted({x.get("object") for x in linked_raw}),
+                "raw_programmes": sorted({x.get("prog_id") for x in linked_raw}),
+                "raw_slit_widths": sorted({x.get("slit_wid") for x in linked_raw}),
+                "raw_exposure_times_s": sorted({x.get("exptime") for x in linked_raw}),
+            })
+
     summary = {
         "status": "archive_inventory_complete",
         "tap_service": TAP_URL,
@@ -177,13 +205,15 @@ def main() -> None:
         "obscore_returned_rows": len(obscore_rows),
         "obscore_columns": sorted(obscore_available),
         "obscore_candidate_rows": obscore_rows,
+        "obscore_raw_obid_join_count": len(obscore_joined),
+        "obscore_raw_obid_joined_products": obscore_joined,
         "published_log": [
             {"target": t, "date": d, "exptime_s": e, "slit_arcsec": s,
              "published_R": r}
             for t, d, e, s, r in PUBLISHED_LOG
         ],
         "limitations": [
-            "Object-name and date matches are archive candidates, not identity matches to the published exposures.",
+            "Object-name and date matches are archive candidates; the additional Phase-3 obs_id to raw ob_id join establishes observation-block identity, not necessarily an individual exposure identity when an OB contains multiple exposures.",
             "The archive query must be checked against exposure start times, exposure duration, slit, setting, and observing metadata.",
             "No spectra have been downloaded or reduced by this inventory step.",
             "Published-log matches based on date, object, exposure duration, and optional slit width remain candidate matches; they are not exact exposure identity matches without a published timestamp or OB identifier.",
