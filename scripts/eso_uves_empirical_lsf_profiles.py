@@ -186,7 +186,7 @@ def main():
                 blend_sep=nearest[j]
                 is_isolated=blend_sep>=5.0
                 is_high=snr>=10.0
-                good=(is_isolated and is_high and fwhm is not None and 0.6<=fwhm<=4.5)
+                good=(is_isolated and is_high and fwhm is not None and 0.6<=fwhm<=8.0)
                 counts["valid_coordinates"]+=1
                 coordinate_rows["y_one_based_row"]+=1
                 if peak>0: extracted+=1; counts["profiles_with_signal"]+=1
@@ -194,30 +194,36 @@ def main():
                 if is_high: high_snr+=1; counts["snr_ge_10"]+=1
                 if good: included+=1; counts["profile_lines_included"]+=1
 
+                dv_pix=C_KMS*line["pixel_A_per_pix"]/line["wave_A"]
+                empirical_fwhm_kms=fwhm*dv_pix if fwhm is not None else None
+                line_table_fwhm_kms=expected*dv_pix
                 line_rows_out.append({
                     "upl_index":upl_index,"flux_file":flux_name,"wpol_file":wpol_name,"thar_file":thar_name,
                     "chip":chip,"wave_A":line["wave_A"],"x_table_1based":line["x"],
                     "y_table_1based":line["y"],"image_x0_zero_based":x0,"image_row_zero_based":row,
                     "xwidth_sigma_pix":line["xwidth_sigma_pix"],"line_table_fwhm_pix":expected,
-                    "empirical_fwhm_pix":fwhm,"empirical_to_line_table_fwhm_ratio":fwhm/expected if fwhm and expected>0 else None,
+                    "empirical_fwhm_pix":fwhm,"empirical_fwhm_km_s":empirical_fwhm_kms,
+                    "line_table_fwhm_km_s":line_table_fwhm_kms,
+                    "empirical_resolving_power_R":C_KMS/empirical_fwhm_kms if empirical_fwhm_kms and empirical_fwhm_kms>0 else None,
+                    "line_table_resolving_power_R":C_KMS/line_table_fwhm_kms if line_table_fwhm_kms>0 else None,
+                    "empirical_to_line_table_fwhm_ratio":fwhm/expected if fwhm and expected>0 else None,
                     "profile_centroid_offset_pix":centroid,"nearest_line_separation_pix":blend_sep,
                     "background_subtracted_peak":peak,"edge_noise_mad_sigma":noise,"profile_snr":snr,
                     "isolated_5pix":is_isolated,"snr_ge_10":is_high,"used_for_kernel":good
                 })
 
                 if good:
-                    dv_pix=C_KMS*line["pixel_A_per_pix"]/line["wave_A"]
                     velocity=OFFSET_GRID*dv_pix
                     area=float(np.trapz(signal,velocity))
                     if not math.isfinite(area) or area<=0: continue
                     norm=signal/area
                     sampled=np.interp(VELOCITY_GRID,velocity,norm,left=0.0,right=0.0)
-                    # Keep a per-input kernel and a chip-wide pooled kernel, both wavelength resolved.
+                    sampled_area=float(np.trapz(sampled,VELOCITY_GRID))
+                    if sampled_area<=0: continue
+                    sampled=sampled/sampled_area
                     wave_bin=int(math.floor(line["wave_A"]/WAVE_BIN_A)*WAVE_BIN_A)
-                    common={"chip":chip,"wave_bin_min_A":wave_bin,"wave_bin_max_A":wave_bin+WAVE_BIN_A}
                     profile_groups[("input",flux_name,chip,wave_bin)].append(sampled)
                     profile_groups[("chip_all","ALL",chip,wave_bin)].append(sampled)
-                    profile_groups[("all_chips","ALL",chip,wave_bin)].append(sampled)
             input_summaries.append({
                 "upl_index":upl_index,"flux_file":flux_name,"wpol_file":wpol_name,"thar_file":thar_name,
                 "chip":chip,"thar_image_shape":[nr,nc],"line_table_rows":len(table),
@@ -273,7 +279,7 @@ def main():
         "counts":dict(counts),
         "profile_width_validation":ratio_stats,
         "profile_selection":{"nlin_sol":1,"select":1,"nearest_line_separation_min_pix":5.0,
-            "profile_snr_min":10.0,"empirical_fwhm_range_pix":[0.6,4.5],
+            "profile_snr_min":10.0,"empirical_fwhm_range_pix":[0.6,8.0],
             "wavelength_bin_width_A":WAVE_BIN_A,"velocity_grid_km_s":[float(VELOCITY_GRID[0]),float(VELOCITY_GRID[-1]),float(VELOCITY_GRID[1]-VELOCITY_GRID[0])]},
         "input_products":input_summaries,
         "kernel_files":{"per_line_diagnostics":str(out_lines.relative_to(ROOT)),
