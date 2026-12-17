@@ -76,6 +76,8 @@ An earlier analysis of the same absorber reports a different J=3 Doppler width. 
 
 The completed ExposureInfo programme audit finds all three Noterdaeme programme roots—072.A-0442, 073.A-0071 and 074.A-0201—in the coadd, with 4, 10 and 4 unique science archive DPs, respectively (2, 3 and 2 OBIDs). The 2007 result is therefore also linked to observing programmes included in this coadd. It is only an **alternative-prior sensitivity test**, not an independent validation dataset. The full programme/DP listing is in [the overlap audit](ESO_SQUAD_UVES_LITERATURE_EXPOSURE_OVERLAP.md).
 
+The follow-on exposure-disjoint test has now been strengthened by rerunning UVES_popler separately on the 27-input 2003–2004 and 57-input 2010–2012 subsets, with archived action history reset so order scaling, rejection/clipping, continuum fitting and native-pixel redispersion are recalculated independently. The successful workflow is [run #2](https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50062463835), artifact ID `17121271455`. No literature b prior is used in these independent subset H₂ fits. Their one-component empirical-versus-Gaussian preference differs between epochs (ΔBIC −3.605 versus +5.386); the two-component results slightly favour the Gaussian in both (+1.786 and +1.226). See [the independent disjoint-epoch report](ESO_SQUAD_UVES_DISJOINT_EPOCH_H2_VALIDATION.md).
+
 The same six line windows, 25 Å LSF references, nuisance parameters and empirical-versus-Gaussian comparison were refitted using b(J=3) = 3.77 ± 0.07 km/s.
 
 | Quantity | Empirical forward LSF | Same-FWHM Gaussian |
@@ -108,10 +110,10 @@ The 2007 and 2013 published values differ by 0.43 km/s. Their formal difference 
 The six clean J=3 H₂ profiles provide a useful science-spectrum consistency check where the native-pixel forward LSF has strong contributor coverage. On the finer 25 Å grid, neither the 2013 nor the alternative 2007 intrinsic-width prior produces a robust preference for the empirical non-Gaussian kernel over a same-FWHM Gaussian. The inferred instrumental scale changes substantially with the assumed intrinsic b, and both fits retain spectral reduced chi-square above 1.7. This is **not a successful independent validation of the final science-object LSF**.
 
 Recommended follow-on validation:
-- Use an independent high-resolution dataset or a strictly disjoint epoch split with independent training and validation data; the programme-overlap audit has established that both cited literature datasets overlap the current coadd.
-- Fit a fuller Voigt model including the absorber's known multi-component / weak satellite structure and propagate the published line-centre uncertainties.
-- Model per-exposure wavelength offsets or recover the same exposure subset as the published H₂ analysis.
-- Seek a genuinely independent narrow atomic or molecular feature with an intrinsic-width constraint not derived from this same UVES programme.
+- The exposure-disjoint, independently re-reduced epoch test is now complete; its results do not show a robust empirical-kernel advantage over a same-FWHM Gaussian. See [the independent epoch report](ESO_SQUAD_UVES_DISJOINT_EPOCH_H2_VALIDATION.md).
+- A fuller Voigt model including weak satellite structure and per-exposure velocity offsets remains a useful sensitivity test; the current two-component Doppler model is a compact diagnostic rather than a complete reproduction of the published absorber fit.
+- Seek a genuinely independent high-resolution spectrum or narrow atomic/molecular feature with an intrinsic-width constraint not derived from this same UVES programme.
+- Quantify or independently calibrate the transfer between ThAr-lamp and science-object slit illumination before interpreting the ThAr kernel as the definitive science-object LSF.
 
 ## Reproduction
 
@@ -122,4 +124,6 @@ Recommended follow-on validation:
 - Refined native-pixel forward-model run #33: [run](https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50048497189), artifact ID `17113956366`, SHA-256 `d7249d72aea12c53fbafc04c4a2a3231681dacd2b3dd02d4868e9748510b3557`.
 - Machine-readable outputs: `h2_lsf_validation_summary.json`, `h2_clean_line_fits.csv`, and `README.md` in the validation artifact.
 - Literature overlap audit: [ESO_SQUAD_UVES_LITERATURE_EXPOSURE_OVERLAP.md](ESO_SQUAD_UVES_LITERATURE_EXPOSURE_OVERLAP.md); executable audit: `scripts/eso_uves_literature_exposure_overlap_audit.py`.
+- Independent disjoint-epoch UVES_popler validation: [run #2](https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50062463835), artifact ID `17121271455`.
+- Detailed disjoint-epoch H₂ results: [ESO_SQUAD_UVES_DISJOINT_EPOCH_H2_VALIDATION.md](ESO_SQUAD_UVES_DISJOINT_EPOCH_H2_VALIDATION.md).
 - Working branch only: `eso-project-f-uves-lsf`; `master` was not modified.
