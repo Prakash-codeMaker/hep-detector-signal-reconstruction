@@ -478,8 +478,13 @@ def build_weighted_empirical_kernels(weight_summary: Path, kernel_file: Path) ->
         variance = float(np.trapz(((velocities - centroid) ** 2) * mixture, velocities))
         sigma = math.sqrt(max(variance, 0.0))
         fwhm = fwhm_from_profile(velocities, mixture)
-        wing_mask = np.abs(velocities - centroid) >= 10.0
-        wing_fraction = float(np.trapz(mixture[wing_mask], velocities[wing_mask])) if np.count_nonzero(wing_mask) >= 2 else 0.0
+        blue_wing = velocities <= centroid - 10.0
+        red_wing = velocities >= centroid + 10.0
+        wing_fraction = 0.0
+        if np.count_nonzero(blue_wing) >= 2:
+            wing_fraction += float(np.trapz(mixture[blue_wing], velocities[blue_wing]))
+        if np.count_nonzero(red_wing) >= 2:
+            wing_fraction += float(np.trapz(mixture[red_wing], velocities[red_wing]))
         summary_rows.append({
             "wavelength_bin_min_A": wbin, "wavelength_bin_max_A": wbin + WAVE_BIN_A,
             "n_order_kernels": len(profiles), "represented_weight_fraction": coverage,
