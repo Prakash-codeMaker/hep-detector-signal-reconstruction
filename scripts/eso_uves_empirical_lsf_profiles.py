@@ -22,8 +22,11 @@ SEARCH_ROOT = ROOT / "reduction_extract"
 OUT = ROOT / "uves_empirical_lsf_profiles"
 C_KMS = 299792.458
 GAUSS_FWHM = 2.354820045
-OFFSET_GRID = np.arange(-6.0, 6.0001, 0.25)
-VELOCITY_GRID = np.arange(-30.0, 30.0001, 0.5)
+PROFILE_RADIUS_PIX = 12.0
+PROFILE_BACKGROUND_EDGE_PIX = 9.5
+MIN_LINE_SEPARATION_PIX = 14.0
+OFFSET_GRID = np.arange(-PROFILE_RADIUS_PIX, PROFILE_RADIUS_PIX + 0.0001, 0.25)
+VELOCITY_GRID = np.arange(-50.0, 50.0001, 0.5)
 WAVE_BIN_A = 100.0
 OUT.mkdir(parents=True, exist_ok=True)
 
@@ -203,19 +206,19 @@ def main():
             valid=0; extracted=0; isolated=0; high_snr=0; included=0
             for j,line in enumerate(raw):
                 row=line["row"]; x0=line["x0"]
-                if row<0 or row>=nr or x0<6 or x0>=nc-6:
+                if row<0 or row>=nr or x0<PROFILE_RADIUS_PIX or x0>=nc-PROFILE_RADIUS_PIX:
                     counts["invalid_xy"]+=1
                     continue
                 valid+=1
                 abs_x=x0+OFFSET_GRID
                 pix_axis=np.arange(nc,dtype=float)
                 prof=np.interp(abs_x,pix_axis,image[row])
-                left=np.nanmedian(prof[OFFSET_GRID<=-4.5])
-                right=np.nanmedian(prof[OFFSET_GRID>=4.5])
+                left=np.nanmedian(prof[OFFSET_GRID<=-PROFILE_BACKGROUND_EDGE_PIX])
+                right=np.nanmedian(prof[OFFSET_GRID>=PROFILE_BACKGROUND_EDGE_PIX])
                 frac=(OFFSET_GRID-OFFSET_GRID.min())/(OFFSET_GRID.max()-OFFSET_GRID.min())
                 baseline=left+(right-left)*frac
                 sig=prof-baseline
-                edge=np.concatenate((sig[OFFSET_GRID<=-4.5],sig[OFFSET_GRID>=4.5]))
+                edge=np.concatenate((sig[OFFSET_GRID<=-PROFILE_BACKGROUND_EDGE_PIX],sig[OFFSET_GRID>=PROFILE_BACKGROUND_EDGE_PIX]))
                 noise=1.4826*np.nanmedian(np.abs(edge-np.nanmedian(edge))) if edge.size else 0.0
                 peak=float(np.nanmax(sig))
                 snr=peak/max(float(noise),1e-12)
@@ -227,7 +230,7 @@ def main():
                 centroid=float(np.sum(OFFSET_GRID[core]*signal[core])/denom) if denom>0 else None
                 expected=GAUSS_FWHM*line["xwidth_sigma_pix"]
                 blend_sep=nearest[j]
-                is_isolated=blend_sep>=5.0
+                is_isolated=blend_sep>=MIN_LINE_SEPARATION_PIX
                 is_high=snr>=10.0
                 good=(is_isolated and is_high and fwhm is not None and 0.6<=fwhm<=8.0)
                 counts["valid_coordinates"]+=1
@@ -351,8 +354,8 @@ def main():
         },
         "counts":dict(counts),
         "profile_width_validation":ratio_stats,
-        "profile_selection":{"nlin_sol":1,"select":1,"nearest_line_separation_min_pix":5.0,
-            "profile_snr_min":10.0,"empirical_fwhm_range_pix":[0.6,8.0],
+        "profile_selection":{"nlin_sol":1,"select":1,"nearest_line_separation_min_pix":MIN_LINE_SEPARATION_PIX,
+            "profile_snr_min":10.0,"empirical_fwhm_range_pix":[0.6,8.0],\n            "profile_radius_pix":PROFILE_RADIUS_PIX,\n            "background_edge_begin_pix":PROFILE_BACKGROUND_EDGE_PIX,
             "wavelength_bin_width_A":WAVE_BIN_A,"velocity_grid_km_s":[float(VELOCITY_GRID[0]),float(VELOCITY_GRID[-1]),float(VELOCITY_GRID[1]-VELOCITY_GRID[0])]},
         "input_products":input_summaries,
         "kernel_files":{"per_line_diagnostics":str(out_lines.relative_to(ROOT)),
