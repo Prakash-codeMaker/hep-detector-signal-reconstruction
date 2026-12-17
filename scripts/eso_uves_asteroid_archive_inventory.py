@@ -72,7 +72,7 @@ def main():
     available = {r["column_name"].lower(): r["column_name"] for r in schema}
     candidates = [
         "dp_id", "dp_cat", "dp_tech", "ins_id", "date_obs", "mjd_obs",
-        "target", "target_name", "prog_id", "ob_id", "exptime", "ra", "dec",
+        "target", "target_name", "object", "prog_id", "ob_id", "exptime", "ra", "dec",
         "filter", "instrument", "obs_mode", "dpr_type", "dpr_cat",
         "tpl_start", "tpl_id", "origfile", "arcfile", "release_date",
     ]
@@ -86,7 +86,7 @@ def main():
         # Keep query broad by date and UVES instrument; target names are audited
         # locally because archive target strings can contain aliases/designations.
         q = (
-            f"SELECT {cols} FROM dbo.raw WHERE ins_id='UVES' "
+            f"SELECT {cols} FROM dbo.raw WHERE instrument='UVES' "
             f"AND date_obs >= '{start} 00:00:00' "
             f"AND date_obs < '{end} 00:00:00' ORDER BY date_obs"
         )
@@ -107,7 +107,7 @@ def main():
         by_id[row.get(available["dp_id"], "")] = row
     rows = sorted(by_id.values(), key=lambda r: r.get(available["date_obs"], ""))
     write_csv(OUT / "uves_raw_candidates_all.csv", rows)
-    target_key = available.get("target_name") or available.get("target")
+    target_key = available.get("object") or available.get("target_name") or available.get("target")
     matched = []
     if target_key:
         for row in rows:
