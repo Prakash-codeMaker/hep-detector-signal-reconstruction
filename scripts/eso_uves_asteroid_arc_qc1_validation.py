@@ -83,7 +83,7 @@ def science_arc_associations(raw_dp_id):
     arcs = []
     for row in calibrations:
         category = str(row.get("eso_category") or "").upper()
-        if category.startswith("ARC_LAMP"):
+        if category.startswith("ARC_LAMP") and "FORM" not in category:
             arcs.append({
                 "science_dp_id": raw_dp_id,
                 "arc_dp_id": archive_dp_id(row.get("access_url", "")),
@@ -148,6 +148,11 @@ def main():
             continue
         setting = ast.literal_eval(row["setting"])
         arm = "BLUE" if setting.get("blue_central_wavelength_nm") else "RED"
+        central_nm = (
+            setting.get("blue_central_wavelength_nm")
+            if arm == "BLUE" else setting.get("red_central_wavelength_nm")
+        )
+        row["_science_central_wavelength_A"] = float(central_nm) * 10.0 if central_nm else None
         product_by_ob_arm[(str(row.get("obs_id")), arm)] = row
 
     raw_science = []
@@ -244,6 +249,16 @@ def main():
                     continue
                 science_fwhm = float(fit["median_fwhm_km_s"])
                 qc_fwhm = C_KMS / qc_r if qc_r and qc_r > 0 else None
+                science_slit = float(parent.get("science_slit_width_arcsec") or "nan")
+                qc_slit = qc.get("slit_width")
+                science_central = fit.get("_science_central_wavelength_A")
+                qc_central = qc.get("lambda_central")
+                setup_compatible = bool(
+                    science_slit == science_slit and qc_slit is not None
+                    and abs(science_slit - qc_slit) <= 0.05
+                    and science_central is not None and qc_central is not None
+                    and abs(science_central - qc_central) <= 10.0
+                )
                 comparisons.append({
                     "science_dp_id": parent["science_dp_id"],
                     "science_ob_id": ob_id,
@@ -252,6 +267,7 @@ def main():
                     "science_arm": arm,
                     "science_exp_start": parent["science_exp_start"],
                     "science_slit_width_arcsec": parent["science_slit_width_arcsec"],
+                    "science_central_wavelength_A": science_central,
                     "science_fwhm_km_s": science_fwhm,
                     "science_resolving_power": float(fit["median_resolving_power"]),
                     "arc_dp_id": arc_id,
@@ -268,6 +284,7 @@ def main():
                     "qc1_resolving_power": qc_r,
                     "qc1_fwhm_km_s": qc_fwhm,
                     "science_to_qc1_fwhm_ratio": science_fwhm / qc_fwhm if qc_fwhm else None,
+                    "setup_compatible": setup_compatible,
                     "qc1_fwhm_pixels": qc.get("fwhm_med"),
                     "qc1_nlin_sol": qc.get("nlin_sol"),
                 })
@@ -285,9 +302,9 @@ def main():
     write_csv("asteroid_direct_qc1_science_lsf_comparison.csv", comparisons)
     write_csv("asteroid_unmatched_raw_arcs.csv", unmatched)
 
-    direct_arc_ids = {
-        row["arc_dp_id"] for row in comparisons
-    }
+    setup_rows = [x for x in comparisons if x.get("setup_compatible")]
+    direct_arc_ids = {row["arc_dp_id"] for row in comparisons}
+    import statistics
     summary = {
         "status": "complete",
         "science_raw_exposures": len(raw_science),
@@ -298,25 +315,29 @@ def main():
         "arcs_with_direct_arcfile_chip_match": len(direct_arc_ids),
         "arcs_without_direct_match": len(unmatched),
         "science_arc_comparison_rows": len(comparisons),
+        "setup_compatible_comparison_rows": len(setup_rows),
+        "setup_compatible_unique_arc_ids": len({x["arc_dp_id"] for x in setup_rows}),
         "comparison_by_arm": {
             arm: {
-                "n": sum(x["science_arm"] == arm for x in comparisons),
-                "median_science_fwhm_km_s": (
-                    sorted(x["science_fwhm_km_s"] for x in comparisons if x["science_arm"] == arm)[
-                        sum(x["science_arm"] == arm for x in comparisons) // 2
-                    ] if any(x["science_arm"] == arm for x in comparisons) else None
-                ),
-                "median_science_to_qc1_fwhm_ratio": (
-                    __import__("statistics").median(
-                        x["science_to_qc1_fwhm_ratio"] for x in comparisons
-                        if x["science_arm"] == arm and x["science_to_qc1_fwhm_ratio"] is not None
-                    ) if any(x["science_arm"] == arm and x["science_to_qc1_fwhm_ratio"] is not None for x in comparisons) else None
-                ),
+                "n": sum(x["science_arm"] == arm for x in setup_rows),
+                "unique_science_exposures": len({x["science_dp_id"] for x in setup_rows if x["science_arm"] == arm}),
+                "unique_arc_ids": len({x["arc_dp_id"] for x in setup_rows if x["science_arm"] == arm}),
+                "median_science_fwhm_km_s": statistics.median(
+                    x["science_fwhm_km_s"] for x in setup_rows if x["science_arm"] == arm
+                ) if any(x["science_arm"] == arm for x in setup_rows) else None,
+                "median_qc1_fwhm_km_s": statistics.median(
+                    x["qc1_fwhm_km_s"] for x in setup_rows
+                    if x["science_arm"] == arm and x["qc1_fwhm_km_s"] is not None
+                ) if any(x["science_arm"] == arm and x["qc1_fwhm_km_s"] is not None for x in setup_rows) else None,
+                "median_science_to_qc1_fwhm_ratio": statistics.median(
+                    x["science_to_qc1_fwhm_ratio"] for x in setup_rows
+                    if x["science_arm"] == arm and x["science_to_qc1_fwhm_ratio"] is not None
+                ) if any(x["science_arm"] == arm and x["science_to_qc1_fwhm_ratio"] is not None for x in setup_rows) else None,
             } for arm in ("BLUE", "RED")
         },
         "query_log": query_log,
         "limitations": [
-            "The QC1 match is accepted only when the raw archive arc DP.ID matches QC1 arcfile and the expected chip agrees.",
+            "The primary comparison uses only non-FORM ARC_LAMP rows with exact QC1 arcfile identity, expected chip, matching slit width, and matching central wavelength.",
             "QC1 resolving power is an arc-lamp scalar diagnostic; it does not encode the full non-Gaussian line profile.",
             "A DataLink association identifies the archive-linked raw arc, but not necessarily every intermediate processed calibration applied by the pipeline.",
             "The science FWHM comes from Phase-3 extracted/resampled asteroid spectra and is measured against the independent IAG solar flux atlas.",
