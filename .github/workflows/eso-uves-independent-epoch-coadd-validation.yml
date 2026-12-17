@@ -64,7 +64,7 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
-  # Separate read-only ESO TAP inventory; uses case-insensitive SQL LIKE matching on the archive object field.
+  # Separate read-only ESO TAP inventory; also checks reduced ObsCore spectra and published exposure-log candidates.
   asteroid-archive-inventory:
     if: contains(github.event.head_commit.message, '[run-uves-asteroid-archive-inventory]')
     runs-on: ubuntu-latest
