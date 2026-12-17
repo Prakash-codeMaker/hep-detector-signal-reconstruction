@@ -1,0 +1,40 @@
+name: ESO UVES empirical ThAr profile extraction
+
+on:
+  push:
+    branches:
+      - eso-project-f-uves-lsf
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  empirical-thar-profiles:
+    if: contains(github.event.head_commit.message, '[run-coadd-profile-extraction]')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FITS profile analysis stack
+        run: python -m pip install --no-cache-dir "numpy<2" astropy
+      - name: Download validated SQUAD DR1 reduction archive
+        uses: actions/download-artifact@v4
+        with:
+          name: eso-uves-squad-archive-probe
+          run-id: 49973817618
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .
+      - name: Extract and validate empirical ThAr pixel profiles
+        run: python scripts/eso_uves_empirical_lsf_profiles.py
+      - name: Upload per-line diagnostics and wavelength-dependent kernels
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eso-uves-empirical-thar-velocity-kernels
+          path: uves_empirical_lsf_profiles/
+          retention-days: 14
+          if-no-files-found: error
