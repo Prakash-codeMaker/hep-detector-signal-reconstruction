@@ -272,6 +272,7 @@ def main():
         "status": "complete",
         "target": "HE 0027-1836 / J003023-181956",
         "test": "published clean H2 J=3 absorption-line profile consistency check",
+        "validation_model_version": "h2_clean_line_convolution_v2_optional_coverage_guard",
         "literature_reference": "Rahmani et al. 2013, MNRAS 435, 861-878, doi:10.1093/mnras/stt1356",
         "literature_intrinsic_doppler_b_km_s": B_J3_KMS,
         "literature_intrinsic_doppler_b_uncertainty_km_s": B_J3_ERR_KMS,
