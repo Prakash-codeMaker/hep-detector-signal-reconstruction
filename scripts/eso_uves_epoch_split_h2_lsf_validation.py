@@ -760,7 +760,7 @@ def main() -> None:
                 "gaussian_b": val.get("fit_same_fwhm_gaussian", {}).get("b_km_s"),
                 "instrumental_scale_empirical": val.get("fit_empirical_lsf", {}).get("instrumental_scale"),
                 "instrumental_scale_gaussian": val.get("fit_same_fwhm_gaussian", {}).get("instrumental_scale"),
-            } for key, val in fits.items()
+            } for key, val in fit_results.items()
         },
     }, indent=2), flush=True)
 
