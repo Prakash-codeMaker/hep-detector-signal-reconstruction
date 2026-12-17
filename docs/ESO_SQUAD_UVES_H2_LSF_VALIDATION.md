@@ -12,7 +12,7 @@
 
 Rahmani et al. (2013, MNRAS 435, 861–878, [doi:10.1093/mnras/stt1356](https://doi.org/10.1093/mnras/stt1356)) analyse the H₂-bearing DLA at approximately z_abs = 2.4018 toward this quasar using VLT/UVES observations. Their Table 3 reports a single-component intrinsic Doppler parameter b(J=3) = 3.34 ± 0.14 km/s. Their Fig. C1 explicitly labels six J=3 transitions as clean: L1P3, L2P3, L4P3, L5R3, W0Q3 and L10P3. The article describes 19 individual exposures taken over three years and discusses possible wavelength-dependent velocity drift in some 2012 data.
 
-The SQUAD DR1 coadd used here is not the same exposure selection: its UPL has 28 science exposures represented by 84 extracted chip spectra. Consequently this is a literature-informed consistency check on a related UVES dataset, not an independent calibration of the exact science exposure sample. The published intrinsic-width value is used as a prior in each fit, so agreement with it is not an independent measurement of b.
+The SQUAD DR1 coadd UPL has 28 science exposures represented by 84 extracted chip spectra. A dedicated provenance audit matched **all 19 of 19** UTC exposure start times in Rahmani et al. (2013) Table 1 to distinct archive DPs in the coadd ExposureInfo table, under programme 185.A-0745. The H₂ pixels and the 2013 intrinsic-width result therefore come from the same observing programme/exposure set represented in this coadd. This is an **in-sample consistency check**, not independent science-feature validation. The b prior is also estimated from these same observations and must not be counted as an independent constraint. See [the literature exposure-overlap audit](ESO_SQUAD_UVES_LITERATURE_EXPOSURE_OVERLAP.md).
 
 ## Fit method
 
@@ -74,7 +74,7 @@ The finer local sampling removes the earlier 100 Å-grid mismatch. It does not r
 
 An earlier analysis of the same absorber reports a different J=3 Doppler width. Noterdaeme et al. (2007, A&A 474, 393–407, [doi:10.1051/0004-6361:20078021](https://doi.org/10.1051/0004-6361:20078021), Table 5) give b(J=3) = **3.77 ± 0.07 km/s**. Their Section 2 says HE 0027−1836 was observed in 2004 under programmes 073.A-0071 and 074.A-0201, with additional archive data from 072.A-0442. By contrast, the Rahmani et al. (2013) analysis reports 19 exposures from 2010–2012.
 
-SQUAD DR1 includes archived UVES exposures observed before 17 November 2016, so some overlap with the older Noterdaeme observations is possible. The exact UPL-to-programme / DP.ID cross-match has not been completed. The 2007 width is therefore used here only as an **alternative-prior sensitivity test**, not as an independent validation dataset.
+The completed ExposureInfo programme audit finds all three Noterdaeme programme roots—072.A-0442, 073.A-0071 and 074.A-0201—in the coadd, with 4, 10 and 4 unique science archive DPs, respectively (2, 3 and 2 OBIDs). The 2007 result is therefore also linked to observing programmes included in this coadd. It is only an **alternative-prior sensitivity test**, not an independent validation dataset. The full programme/DP listing is in [the overlap audit](ESO_SQUAD_UVES_LITERATURE_EXPOSURE_OVERLAP.md).
 
 The same six line windows, 25 Å LSF references, nuisance parameters and empirical-versus-Gaussian comparison were refitted using b(J=3) = 3.77 ± 0.07 km/s.
 
@@ -108,7 +108,7 @@ The 2007 and 2013 published values differ by 0.43 km/s. Their formal difference 
 The six clean J=3 H₂ profiles provide a useful science-spectrum consistency check where the native-pixel forward LSF has strong contributor coverage. On the finer 25 Å grid, neither the 2013 nor the alternative 2007 intrinsic-width prior produces a robust preference for the empirical non-Gaussian kernel over a same-FWHM Gaussian. The inferred instrumental scale changes substantially with the assumed intrinsic b, and both fits retain spectral reduced chi-square above 1.7. This is **not a successful independent validation of the final science-object LSF**.
 
 Recommended follow-on validation:
-- Complete an exact UPL ExposureInfo-to-archive DP.ID/programme cross-match to quantify overlap with the 2004 and 2010–2012 literature datasets.
+- Use an independent high-resolution dataset or a strictly disjoint epoch split with independent training and validation data; the programme-overlap audit has established that both cited literature datasets overlap the current coadd.
 - Fit a fuller Voigt model including the absorber's known multi-component / weak satellite structure and propagate the published line-centre uncertainties.
 - Model per-exposure wavelength offsets or recover the same exposure subset as the published H₂ analysis.
 - Seek a genuinely independent narrow atomic or molecular feature with an intrinsic-width constraint not derived from this same UVES programme.
@@ -121,4 +121,5 @@ Recommended follow-on validation:
 - Superseded pre-correction dual-prior run #14: [run](https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50051084713), artifact ID `17114472592`; its BIC included the prior penalty and is not used for current conclusions.
 - Refined native-pixel forward-model run #33: [run](https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50048497189), artifact ID `17113956366`, SHA-256 `d7249d72aea12c53fbafc04c4a2a3231681dacd2b3dd02d4868e9748510b3557`.
 - Machine-readable outputs: `h2_lsf_validation_summary.json`, `h2_clean_line_fits.csv`, and `README.md` in the validation artifact.
+- Literature overlap audit: [ESO_SQUAD_UVES_LITERATURE_EXPOSURE_OVERLAP.md](ESO_SQUAD_UVES_LITERATURE_EXPOSURE_OVERLAP.md); executable audit: `scripts/eso_uves_literature_exposure_overlap_audit.py`.
 - Working branch only: `eso-project-f-uves-lsf`; `master` was not modified.
