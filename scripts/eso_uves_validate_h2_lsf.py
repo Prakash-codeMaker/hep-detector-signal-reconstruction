@@ -506,7 +506,7 @@ def main():
         })
 
     per_line = []
-    p = empirical["parameters"]
+    p = empirical_no_prior["parameters"]
     idx = 2
     for line in lines:
         log_tau, vshift, c0, c1 = p[idx:idx + 4]
@@ -574,17 +574,15 @@ def main():
             "chi-square, reduced chi-square and BIC, but their fitted parameters remain prior-influenced."
         ),
         "interpretation": (
-            "The primary 2013 prior is Rahmani et al. (2013). A separate sensitivity fit also uses "
-            "the 2007 published b(J=3)=3.77+/-0.07 km/s from earlier UVES observations of the "
-            "same absorber. This alternative prior is not an independent LSF validation because "
-            "the ExposureInfo cross-match confirms that the SQUAD DR1 coadd contains all three 2007 cited programme IDs and the 18 associated archive DP IDs. "
-            "A negative delta BIC favours the forward-propagated empirical kernel over a Gaussian "
-            "kernel with the same local FWHM; a positive value favours the Gaussian comparator. "
-            "The fitted intrinsic b is regularized by the literature value. Because the literature "
-            "analysis used related UVES observations of the same quasar, this is an external "
-            "consistency check rather than a fully independent instrumental calibration. "
-            "A mismatch may reflect exposure-sample differences, slit illumination, wavelength "
-            "calibration, blends not represented in the CLEAN classification, or LSF-model error."
+            "The primary empirical-versus-Gaussian comparison is the no-prior fit. Both literature "
+            "widths are shown only as sensitivity constraints because the ExposureInfo cross-match "
+            "confirms that the coadd includes all 19 Rahmani Table 1 exposure timestamps and all "
+            "three Noterdaeme cited programme IDs (18 associated archive DP IDs). The literature "
+            "fits therefore reuse information from the same underlying UVES observations and are "
+            "not independent external validation. A negative delta BIC favours the empirical kernel; "
+            "a positive value favours the Gaussian comparator. The no-prior fit can expose the "
+            "intrinsic-width/instrumental-scale degeneracy. Remaining mismatches may reflect slit "
+            "illumination, wavelength calibration, multi-component absorption structure, or LSF-model error."
         ),
         "spectrum": {
             "file": str(FITS_PATH.relative_to(ROOT)),
@@ -606,24 +604,19 @@ def main():
     readme = """# H2 line cross-check of the UVES coadd LSF
 
 This validation uses six J=3 H2 transitions described as CLEAN by Rahmani et al.
-(2013), MNRAS 435, 861-878. Their published single-component analysis reports
-b(J=3)=3.34 +/- 0.14 km/s. An alternative-prior sensitivity run uses the 2007
-Noterdaeme et al. result b(J=3)=3.77 +/- 0.07 km/s from UVES observations in
-2004. The older dataset may overlap the SQUAD DR1 coadd input exposures, so
-this is not treated as independent LSF validation. Each line is fitted with
-its own optical depth, centroid and local continuum, while sharing intrinsic
-b and an instrumental scale factor. The two instrumental models are (1) the
-native-pixel forward-propagated empirical LSF and (2) a Gaussian with the same
-local FWHM.
+(2013), MNRAS 435, 861-878. The reproduced coadd's ExposureInfo table was
+cross-matched to all 19 Table 1 UTC start times from that paper: all 19 are
+present. The same coadd also contains 18 archive DP IDs from the three
+programmes cited in the earlier Noterdaeme et al. (2007) study. Therefore
+neither literature width is an independent prior for this coadd.
 
-The FITS ExposureInfo table is cross-matched to both publications.
-All 19 Rahmani et al. (2013) Table 1 start times match an archive DP ID in the
-coadd, and 18 archive DP IDs from all three programmes cited by Noterdaeme
-et al. (2007) are also present. Thus neither literature width is an
-independent prior for this coadd. The primary fit is unregularized; the two
-literature-width fits are retained as sensitivity tests only. For those
-sensitivity fits, the prior penalty is excluded from spectral chi-square
-and BIC, but the best-fit parameters remain influenced by the prior.
+The primary fits are unregularized, with a broad positive b interval, and
+compare the native-pixel forward-propagated empirical LSF against a Gaussian
+with the same local FWHM. The two literature widths are retained only as
+sensitivity fits; their prior penalty is excluded from spectral chi-square
+and BIC, but the fitted parameters remain influenced by the prior. Each line
+has its own optical depth, centroid and local continuum, while b and the
+instrumental scale are shared.
 
 Exposure cross-match tables are written to rahmani_2013_exposure_timestamp_matches.csv and noterdaeme_2007_programme_archive_products.csv. See h2_lsf_validation_summary.json and h2_clean_line_fits.csv.
 """
