@@ -64,9 +64,10 @@ def main() -> None:
 
     preferred = [
         "dp_id", "object", "date_obs", "exp_start", "exptime", "prog_id",
-        "dpr_catg", "dpr_type", "ins_mode", "ins_wlen", "ins_slit1_name",
-        "ins_slit1_wid", "ins_slit1_width", "det_win1_binx", "det_win1_biny",
-        "airmass", "seeing", "access_url", "datalink_url",
+        "dpr_catg", "dpr_type", "dp_cat", "dp_type", "ins_mode", "ins_wlen", "grat_wlen",
+        "ins_slit1_name", "ins_slit1_wid", "ins_slit1_width", "slit_wid", "arm_name",
+        "det_win1_binx", "det_win1_biny", "ob_id", "ob_name", "tpl_id", "tpl_expno",
+        "tpl_nexp", "airmass", "seeing", "access_url", "datalink_url",
     ]
     selected = [x for x in preferred if x in columns]
     select_sql = ", ".join(selected)
@@ -95,6 +96,23 @@ def main() -> None:
             lo <= (item.get("exp_start") or "")[:10] <= hi
             for lo, hi in TARGETS[target]
         )
+        item["published_log_match_candidates"] = []
+        try:
+            obs_date = (item.get("exp_start") or "")[:10]
+            obs_exptime = float(item.get("exptime") or "nan")
+            obs_slit = float(item.get("slit_wid") or "nan")
+            for ref in PUBLISHED_LOG:
+                rt, rd, rexp, rslit, rres = ref
+                if rt != target or rd != obs_date or abs(obs_exptime - rexp) > 1.5:
+                    continue
+                if obs_slit == obs_slit and abs(obs_slit - rslit) > 0.05:
+                    continue
+                item["published_log_match_candidates"].append({
+                    "target": rt, "date": rd, "exptime_s": rexp,
+                    "slit_arcsec": rslit, "published_R": rres
+                })
+        except (TypeError, ValueError):
+            pass
         rows.append(item)
 
     with (OUT / "eso_uves_asteroid_archive_candidates.csv").open(
@@ -104,6 +122,40 @@ def main() -> None:
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)
+
+    # Independently search ESO Phase-3 reduced spectra. This can reveal whether
+    # pipeline-extracted products are available without reconstructing them from raw frames.
+    obscore_columns = tap.search(
+        "SELECT column_name FROM TAP_SCHEMA.columns "
+        "WHERE table_name='ivoa.ObsCore' ORDER BY column_name"
+    ).to_table()
+    obscore_available = {str(x).lower() for x in obscore_columns["column_name"]}
+    obscore_preferred = [
+        "dp_id", "obs_publisher_did", "target_name", "instrument_name",
+        "dataproduct_type", "obs_collection", "obs_id", "t_min", "t_max",
+        "em_min", "em_max", "snr", "access_url"
+    ]
+    obscore_selected = [x for x in obscore_preferred if x in obscore_available]
+    obscore_rows = []
+    if {"target_name", "instrument_name"}.issubset(obscore_available):
+        obs_query = (
+            f"SELECT TOP 1000 {', '.join(obscore_selected)} FROM ivoa.ObsCore "
+            "WHERE instrument_name='UVES' AND "
+            "(target_name LIKE '%IRIS%' OR target_name LIKE '%CERES%' OR target_name LIKE '%EROS%')"
+        )
+        obs_table = tap.search(obs_query, maxrec=1000).to_table()
+        for row in obs_table:
+            record = {}
+            for name in obs_table.colnames:
+                value = row[name]
+                if hasattr(value, "iso"):
+                    value = value.iso
+                elif hasattr(value, "item"):
+                    value = value.item()
+                record[name] = None if str(value) in {"", "--", "masked"} else str(value)
+            obscore_rows.append(record)
+    else:
+        obs_query = None
 
     summary = {
         "status": "archive_inventory_complete",
@@ -119,6 +171,12 @@ def main() -> None:
         "published_reference_exposures": len(PUBLISHED_LOG),
         "date_window_candidates": sum(bool(x["published_date_window_candidate"]) for x in rows),
         "candidate_rows": rows,
+        "published_log_match_candidate_rows": sum(bool(x["published_log_match_candidates"]) for x in rows),
+        "published_log_match_candidate_counts_by_target": {name: sum(x["matched_target"] == name and bool(x["published_log_match_candidates"]) for x in rows) for name in TARGETS},
+        "obscore_query": obs_query,
+        "obscore_returned_rows": len(obscore_rows),
+        "obscore_columns": sorted(obscore_available),
+        "obscore_candidate_rows": obscore_rows,
         "published_log": [
             {"target": t, "date": d, "exptime_s": e, "slit_arcsec": s,
              "published_R": r}
@@ -128,6 +186,7 @@ def main() -> None:
             "Object-name and date matches are archive candidates, not identity matches to the published exposures.",
             "The archive query must be checked against exposure start times, exposure duration, slit, setting, and observing metadata.",
             "No spectra have been downloaded or reduced by this inventory step.",
+            "Published-log matches based on date, object, exposure duration, and optional slit width remain candidate matches; they are not exact exposure identity matches without a published timestamp or OB identifier.",
             "Asteroid reflected sunlight is a dense solar-line reference, but asteroid rotational velocity, solar illumination geometry, tellurics, and intrinsic solar line profiles must be handled in the forward model.",
             "The published asteroid programme may have different slit illumination and seeing from the quasar data; this is an external cross-check, not an automatic transfer calibration.",
         ],
