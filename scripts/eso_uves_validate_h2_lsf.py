@@ -181,6 +181,76 @@ def make_line_data(wave, flux, error, valid, line):
     }
 
 
+def fit_model_fixed_native_scale(line_data, summary, profiles, model,
+                                    b_prior_kms=B_J3_KMS,
+                                    b_prior_err_kms=B_J3_ERR_KMS,
+                                    use_prior=False):
+    """Fit intrinsic b and line nuisance parameters with the measured LSF fixed at scale 1.
+
+    This isolates kernel shape at the empirically propagated native resolution.
+    It is not an independent validation, but avoids the unconstrained b--LSF
+    scale degeneracy exposed by the free-scale fits.
+    """
+    x0 = [b_prior_kms if use_prior else 3.5]
+    lower = [2.0 if use_prior else 0.5]
+    upper = [5.0 if use_prior else 8.0]
+    for line in line_data:
+        x0.extend([math.log(0.3), 0.0, 1.0, 0.0])
+        lower.extend([-7.0, -5.0, 0.80, -0.15])
+        upper.extend([4.0, 5.0, 1.20, 0.15])
+
+    def residual(params):
+        b_kms = float(params[0])
+        output = [(b_kms - b_prior_kms) / b_prior_err_kms] if use_prior else []
+        idx = 1
+        for line in line_data:
+            log_tau, vshift, c0, c1 = params[idx:idx + 4]
+            idx += 4
+            tau0 = math.exp(float(log_tau))
+            kern = fine_kernel(line["sample_wavelength_A"], summary, profiles,
+                               model, scale=1.0)
+            absorption = convolved_absorption(
+                line["v"], tau0, vshift, b_kms, kern
+            )
+            continuum = c0 + c1 * (line["v"] / 28.0)
+            output.extend((continuum * absorption - line["flux"]) / line["error"])
+        return np.asarray(output, dtype=float)
+
+    result = least_squares(
+        residual, np.asarray(x0),
+        bounds=(np.asarray(lower), np.asarray(upper)),
+        max_nfev=3000, loss="linear", x_scale="jac"
+    )
+    residual_all = residual(result.x)
+    prior_chi2 = (
+        float(((float(result.x[0]) - b_prior_kms) / b_prior_err_kms) ** 2)
+        if use_prior else 0.0
+    )
+    spectral_chi2 = max(float(np.sum(residual_all ** 2)) - prior_chi2, 0.0)
+    ndata = int(sum(line["n_pixels"] for line in line_data))
+    npar = int(len(result.x))
+    dof = max(ndata - npar, 1)
+    return {
+        "success": bool(result.success),
+        "message": str(result.message),
+        "b_km_s": float(result.x[0]),
+        "instrumental_scale": 1.0,
+        "instrumental_scale_fixed": True,
+        "prior_used_for_optimization": bool(use_prior),
+        "prior_chi2_not_counted_as_data": prior_chi2,
+        "spectral_chi2": spectral_chi2,
+        "reduced_chi2": spectral_chi2 / dof,
+        "bic": spectral_chi2 + npar * math.log(max(ndata, 2)),
+        "ndata": ndata,
+        "n_parameters": npar,
+        "dof": dof,
+        "at_lower_intrinsic_b_bound": bool(float(result.x[0]) <= lower[0] + 1e-5),
+        "at_upper_intrinsic_b_bound": bool(float(result.x[0]) >= upper[0] - 1e-5),
+        "intrinsic_b_bounds_km_s": [lower[0], upper[0]],
+        "parameters": result.x.tolist(),
+    }
+
+
 def match_literature_exposure_sets(fits_path: Path):
     """Match literature exposure logs against the coadd ExposureInfo DP IDs.
 
@@ -454,6 +524,31 @@ def main():
     empirical_no_prior = fit_model(lines, summary, profiles, "empirical", use_prior=False)
     gaussian_no_prior = fit_model(lines, summary, profiles, "gaussian", use_prior=False)
 
+    # Controlled shape comparison at the empirically propagated instrumental
+    # scale (factor=1): it removes the free-scale degeneracy and asks whether
+    # the non-Gaussian structure improves the fit at the measured resolution.
+    empirical_fixed_native = fit_model_fixed_native_scale(
+        lines, summary, profiles, "empirical", use_prior=False
+    )
+    gaussian_fixed_native = fit_model_fixed_native_scale(
+        lines, summary, profiles, "gaussian", use_prior=False
+    )
+    leave_one_out_fixed_native = []
+    for excluded in lines:
+        subset = [line for line in lines if line["id"] != excluded["id"]]
+        loo_emp = fit_model_fixed_native_scale(
+            subset, summary, profiles, "empirical", use_prior=False
+        )
+        loo_gau = fit_model_fixed_native_scale(
+            subset, summary, profiles, "gaussian", use_prior=False
+        )
+        leave_one_out_fixed_native.append({
+            "excluded_line": excluded["id"],
+            "delta_bic_empirical_minus_gaussian": loo_emp["bic"] - loo_gau["bic"],
+            "empirical_b_km_s": loo_emp["b_km_s"],
+            "gaussian_b_km_s": loo_gau["b_km_s"],
+        })
+
     # Exact exposure provenance cross-match against the FITS ExposureInfo table.
     exposure_overlap = match_literature_exposure_sets(FITS_PATH)
     if exposure_overlap["rahmani_2013_exact_timestamp_matches"] != 19:
@@ -509,8 +604,8 @@ def main():
         })
 
     per_line = []
-    p = empirical_no_prior["parameters"]
-    idx = 2
+    p = empirical_fixed_native["parameters"]
+    idx = 1
     for line in lines:
         log_tau, vshift, c0, c1 = p[idx:idx + 4]
         idx += 4
@@ -547,11 +642,21 @@ def main():
         "alternative_prior_is_sensitivity_test_not_independent_validation": True,
         "n_clean_lines": len(lines),
         "exposure_provenance_crossmatch": exposure_overlap,
-        "primary_no_prior_fit_empirical_forward_lsf": empirical_no_prior,
-        "primary_no_prior_fit_gaussian_same_local_fwhm": gaussian_no_prior,
-        "primary_no_prior_delta_bic_empirical_minus_gaussian": (
+        "free_scale_no_prior_fit_empirical_forward_lsf": empirical_no_prior,
+        "free_scale_no_prior_fit_gaussian_same_local_fwhm": gaussian_no_prior,
+        "free_scale_no_prior_delta_bic_empirical_minus_gaussian": (
             empirical_no_prior["bic"] - gaussian_no_prior["bic"]
         ),
+        "primary_fixed_native_scale_fit_empirical_forward_lsf": empirical_fixed_native,
+        "primary_fixed_native_scale_fit_gaussian_same_local_fwhm": gaussian_fixed_native,
+        "primary_fixed_native_scale_delta_bic_empirical_minus_gaussian": (
+            empirical_fixed_native["bic"] - gaussian_fixed_native["bic"]
+        ),
+        "primary_fixed_native_scale_leave_one_line_out": leave_one_out_fixed_native,
+        "primary_fixed_native_scale_leave_one_line_out_delta_bic_range": [
+            min(x["delta_bic_empirical_minus_gaussian"] for x in leave_one_out_fixed_native),
+            max(x["delta_bic_empirical_minus_gaussian"] for x in leave_one_out_fixed_native),
+        ],
         "fit_empirical_forward_lsf_2013_literature_prior_sensitivity": empirical,
         "fit_gaussian_same_local_fwhm_2013_literature_prior_sensitivity": gaussian,
         "delta_bic_empirical_minus_gaussian": empirical["bic"] - gaussian["bic"],
@@ -613,22 +718,27 @@ present. The same coadd also contains 18 archive DP IDs from the three
 programmes cited in the earlier Noterdaeme et al. (2007) study. Therefore
 neither literature width is an independent prior for this coadd.
 
-The primary fits are unregularized, with a broad positive b interval, and
-compare the native-pixel forward-propagated empirical LSF against a Gaussian
-with the same local FWHM. The two literature widths are retained only as
-sensitivity fits; their prior penalty is excluded from spectral chi-square
-and BIC, but the fitted parameters remain influenced by the prior. Each line
-has its own optical depth, centroid and local continuum, while b and the
-instrumental scale are shared.
+The free-scale fits are unregularized, with a broad positive b interval, and
+show the intrinsic-width/instrumental-scale degeneracy. A second, controlled
+shape comparison fixes the instrumental scale at 1.0 (the measured
+forward-propagated native-kernel width) and fits intrinsic b from the science
+pixels. This fixed-native-scale fit is the primary empirical-vs-Gaussian
+shape test; it does not claim that the absolute LSF scale has been independently
+validated. The two literature widths are retained only as sensitivity fits.
+Each line has its own optical depth, centroid and local continuum.
 
 Exposure cross-match tables are written to rahmani_2013_exposure_timestamp_matches.csv and noterdaeme_2007_programme_archive_products.csv. See h2_lsf_validation_summary.json and h2_clean_line_fits.csv.
 """
     (OUT / "README.md").write_text(readme, encoding="utf-8")
     print(json.dumps({
         "status": summary_out["status"],
-        "no_prior_empirical_fit": empirical_no_prior,
-        "no_prior_gaussian_fit": gaussian_no_prior,
-        "no_prior_delta_bic": summary_out["primary_no_prior_delta_bic_empirical_minus_gaussian"],
+        "free_scale_no_prior_empirical_fit": empirical_no_prior,
+        "free_scale_no_prior_gaussian_fit": gaussian_no_prior,
+        "free_scale_no_prior_delta_bic": summary_out["free_scale_no_prior_delta_bic_empirical_minus_gaussian"],
+        "fixed_native_scale_empirical_fit": empirical_fixed_native,
+        "fixed_native_scale_gaussian_fit": gaussian_fixed_native,
+        "fixed_native_scale_delta_bic": summary_out["primary_fixed_native_scale_delta_bic_empirical_minus_gaussian"],
+        "fixed_native_scale_leave_one_line_out": leave_one_out_fixed_native,
         "exposure_provenance_crossmatch": exposure_overlap,
         "empirical_2013_prior_sensitivity": empirical,
         "gaussian_2013_prior_sensitivity": gaussian,
