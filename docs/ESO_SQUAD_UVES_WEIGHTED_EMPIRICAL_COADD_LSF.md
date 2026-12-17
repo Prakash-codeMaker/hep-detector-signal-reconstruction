@@ -119,8 +119,12 @@ The next scientific milestone remains an independent validation against a suitab
 
 - Profile extraction workflow run #19: https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/49999963962  
   Artifact ID: `17090966164`; SHA-256: `f2c0af56d6340b9244a806c6d18af45063e358983706b2b444c73cb70c537b7f`.
-- Native-pixel forward-model workflow run #20: https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50043601159
+- Baseline 100 Å native-pixel forward-model workflow run #20: https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50043601159
   Artifact ID: `17110518352`; SHA-256: `6686d6ff990bedf3022cfd7290182845c754cdb35431c4d8f29784013abe1f1a`.
+- Refined native-pixel forward-model workflow run #33: https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50048497189
+  Artifact ID: `17113956366`; SHA-256: `d7249d72aea12c53fbafc04c4a2a3231681dacd2b3dd02d4868e9748510b3557`.
+- Fine-grid H₂ consistency validation run #11: https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50049665995
+  Artifact ID: `17115430409`; SHA-256: `e1082185f9e27d6f26bbd9f916115b2ce2febfb4f5a18981bc1a6b1081d13ee7`.
 - Weighted coadd workflow run #15: https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50000510430  
   Artifact ID: `17091806069`; SHA-256: `bd3d8adbd0fd6b727a3119b8e7ddb47a662900e9262f4c322dc4f13609f863aa`.
 - Main profile script: `scripts/eso_uves_empirical_lsf_profiles.py`.
