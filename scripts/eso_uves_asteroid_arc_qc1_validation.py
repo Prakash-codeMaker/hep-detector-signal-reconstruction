@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Match asteroid science-associated raw ThAr arcs to ESO QC1 and compare widths reproducibly.
+"""Compare asteroid science widths with setup-matched, exact-arcfile QC1 records.
 
 Only direct QC1 arcfile identity joins are used for the primary comparison.
 Timestamp-only candidates are retained separately and never promoted to exact
