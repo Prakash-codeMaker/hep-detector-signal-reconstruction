@@ -542,8 +542,14 @@ def fit_cross_epoch_h2(cohort: str, products: dict[str, Any]) -> dict[str, Any]:
                     writer = csv.DictWriter(stream, fieldnames=["line_id", "velocity_km_s", "wavelength_A", "flux", "error"])
                     if stream.tell() == 0:
                         writer.writeheader()
-                    for vvalue, wvalue, fvalue, evalue in zip(data["v"], wave[valid][np.argsort(np.abs(C_KMS*np.log(wave[valid] / data["center_wave_A"])))][:0], data["flux"], data["error"]):
-                        pass
+                    for vvalue, fvalue, evalue in zip(data["v"], data["flux"], data["error"]):
+                        writer.writerow({
+                            "line_id": line["id"],
+                            "velocity_km_s": float(vvalue),
+                            "wavelength_A": float(data["center_wave_A"] * math.exp(vvalue / C_KMS)),
+                            "flux": float(fvalue),
+                            "error": float(evalue),
+                        })
             except Exception as exc:
                 rejected.append({"line_id": line["id"], "reason": str(exc)})
         if len(lines) < 3:
