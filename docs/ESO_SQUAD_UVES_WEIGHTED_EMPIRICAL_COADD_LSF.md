@@ -3,7 +3,7 @@
 **Target:** J003023-181956 (SQUAD DR1 archive target label: he0027m1836)  
 **Working branch:** `eso-project-f-uves-lsf`  
 **Run date:** 2026-12-17  
-**Status:** native-pixel forward-propagated empirical ThAr response reconstructed at 100 Å reference wavelengths; independent science-feature and slit-illumination validation remain open.
+**Status:** native-pixel forward-propagated empirical ThAr response reconstructed at 100 Å reference wavelengths; a literature-informed H₂ science-line consistency check is complete but non-decisive; fully independent science-feature and slit-illumination validation remain open.
 
 ## What was reconstructed
 
@@ -91,9 +91,11 @@ It is not yet the exact effective LSF of the final science coadd:
 1. The native-pixel overlap and inverse-variance redispersion coefficients are now included explicitly. The remaining wavelength sampling limitation is that the response is evaluated at 100 Å reference centres rather than at every output pixel throughout the full spectrum.
 2. ThAr lamp illumination and science-object illumination of the slit/extraction can differ.
 3. Sparse bands, particularly at the reddest edge, have low line/order counts even when their normalized order-weight coverage is high.
-4. Independent validation against unresolved or intrinsically narrow science features is still required.
+4. A literature-informed consistency check against six published clean H₂ J=3 transitions is complete. It does not decisively distinguish the empirical kernel from a same-FWHM Gaussian, and its leave-one-line-out ΔBIC changes sign. A genuinely independent narrow-feature validation is still required.
 
-The next scientific milestone is an independent validation of the forward-propagated profiles against suitable narrow science features, while allowing for intrinsic absorption structure and differences between ThAr-lamp and science-object slit illumination. The 100 Å reference grid can then be refined where the data support it.
+A literature-informed check has now been performed using the six J=3 H₂ transitions marked CLEAN by Rahmani et al. (2013). Their published single-component analysis gives (b(J=3)=3.34\pm0.14) km/s. The 259-pixel fit gives (b=3.466) km/s with the empirical forward LSF and (b=3.418) km/s with the Gaussian comparator; both are close to the literature constraint. The empirical profile has only a modest full-sample BIC advantage ((\Delta\mathrm{BIC}=-2.58)), and the leave-one-line-out values range from −7.45 to +3.38, changing sign when L1P3 is omitted. Both reduced (\chi^2) values are about 1.7, and the fit prefers an instrumental scale factor below one. This is therefore a useful consistency check, **not a successful independent LSF validation**. The details and per-line data are documented in [ESO_SQUAD_UVES_H2_LSF_VALIDATION.md](ESO_SQUAD_UVES_H2_LSF_VALIDATION.md); the paper's six clean lines, its (b(J=3)) result, and its 19-exposure data set are described in [Rahmani et al. (2013)](https://doi.org/10.1093/mnras/stt1356).
+
+The next scientific milestone remains an independent validation against a suitable narrow atomic or molecular feature with independently constrained intrinsic structure, ideally using the same exposure subset or a denser local LSF wavelength grid. The 100 Å reference grid can then be refined where the data support it.
 
 ## Reproduction references
 
