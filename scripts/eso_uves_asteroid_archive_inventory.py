@@ -74,8 +74,8 @@ def main() -> None:
     query = (
         f"SELECT TOP 2000 {select_sql} FROM ist.uves "
         f"WHERE exp_start BETWEEN '{start}' AND '{end}' "
-        "AND (UPPER(object) LIKE '%IRIS%' OR "
-        "UPPER(object) LIKE '%CERES%' OR UPPER(object) LIKE '%EROS%') "
+        "AND (ivo_nocasematch(object, '%IRIS%')=1 OR "
+        "ivo_nocasematch(object, '%CERES%')=1 OR ivo_nocasematch(object, '%EROS%')=1) "
         "ORDER BY exp_start"
     )
     result = tap.search(query, maxrec=2000).to_table()
