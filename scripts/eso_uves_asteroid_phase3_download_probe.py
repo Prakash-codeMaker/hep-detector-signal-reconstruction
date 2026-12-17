@@ -144,6 +144,19 @@ def main() -> None:
                 "status": "download_error", "error": repr(exc),
             })
 
+    # GitHub artifact downloads must be portable to Windows/NTFS: ESO DP.ID
+    # filenames contain colons, so normalize only the local copy names.
+    for result in download_results:
+        safe_paths = []
+        for rel in result.get("paths", []):
+            original = ROOT / rel
+            safe_name = original.name.replace(":", "-")
+            safe_path = original.with_name(safe_name)
+            if original.exists() and original != safe_path:
+                original.rename(safe_path)
+            safe_paths.append(str(safe_path.relative_to(ROOT)))
+        result["paths"] = safe_paths
+
     inspected = []
     for result in download_results:
         for rel in result.get("paths", []):
