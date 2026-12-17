@@ -653,6 +653,38 @@ def fit_cross_epoch_h2(cohort: str, products: dict[str, Any]) -> dict[str, Any]:
                 "empirical_b_km_s": em["b_km_s"],
                 "gaussian_b_km_s": ga["b_km_s"],
             })
+
+        # The literature analysis reports a marginal preference for a
+        # two-component H2 velocity structure. Repeat the kernel-shape test
+        # with that structure, without an intrinsic-width prior, while
+        # retaining the cohort-specific native LSF scale at exactly one.
+        empirical_two_component = h2.fit_two_component_native_scale(
+            lines, summary, profiles, "empirical"
+        )
+        gaussian_two_component = h2.fit_two_component_native_scale(
+            lines, summary, profiles, "gaussian"
+        )
+        two_component_loo = []
+        for omitted in lines:
+            remaining = [line for line in lines if line["id"] != omitted["id"]]
+            if len(remaining) < 2:
+                continue
+            em2 = h2.fit_two_component_native_scale(
+                remaining, summary, profiles, "empirical"
+            )
+            ga2 = h2.fit_two_component_native_scale(
+                remaining, summary, profiles, "gaussian"
+            )
+            two_component_loo.append({
+                "omitted_line": omitted["id"],
+                "delta_bic_empirical_minus_gaussian": em2["bic"] - ga2["bic"],
+                "empirical_b1_km_s": em2["intrinsic_b1_km_s"],
+                "empirical_b2_km_s": em2["intrinsic_b2_km_s"],
+                "empirical_separation_km_s": em2["component_separation_km_s"],
+                "gaussian_b1_km_s": ga2["intrinsic_b1_km_s"],
+                "gaussian_b2_km_s": ga2["intrinsic_b2_km_s"],
+                "gaussian_separation_km_s": ga2["component_separation_km_s"],
+            })
         return {
             "status": "complete",
             "cohort": cohort,
@@ -670,6 +702,20 @@ def fit_cross_epoch_h2(cohort: str, products: dict[str, Any]) -> dict[str, Any]:
                 min(x["delta_bic_empirical_minus_gaussian"] for x in loo),
                 max(x["delta_bic_empirical_minus_gaussian"] for x in loo),
             ] if loo else None,
+            "two_component_fit_empirical_lsf": empirical_two_component,
+            "two_component_fit_same_fwhm_gaussian": gaussian_two_component,
+            "two_component_delta_bic_empirical_minus_gaussian": (
+                empirical_two_component["bic"] - gaussian_two_component["bic"]
+            ),
+            "two_component_leave_one_line_out": two_component_loo,
+            "two_component_leave_one_line_out_delta_bic_range": [
+                min(x["delta_bic_empirical_minus_gaussian"] for x in two_component_loo),
+                max(x["delta_bic_empirical_minus_gaussian"] for x in two_component_loo),
+            ] if two_component_loo else None,
+            "two_component_model_note": (
+                "Two-component Doppler absorption sensitivity fits are unregularized; "
+                "spectral BIC uses observed pixels only, and the LSF scale is fixed at 1.0."
+            ),
             "instrumental_scale_fixed": 1.0,
             "spectral_bic_excludes_prior_penalty": True,
             "interpretation": "Each epoch subset's raw redispersed flux is locally continuum-normalized from the blue/red sidebands before fitting. The H2 data pixels and literature intrinsic-width prior are from non-overlapping epoch groups. Fits hold the cohort-specific forward-propagated LSF scale at 1.0 and exclude the prior penalty from spectral BIC. Split spectra still inherit order scaling and final clipping from the full coadd; this is disjoint-exposure cross-validation, not a fully independent UVES_popler reduction.",
