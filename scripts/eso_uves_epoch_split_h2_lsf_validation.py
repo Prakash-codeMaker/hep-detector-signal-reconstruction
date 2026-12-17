@@ -185,6 +185,36 @@ def requested_samples() -> dict[float, list[dict[str, Any]]]:
     return dict(result)
 
 
+def fwhm_from_profile(velocity: np.ndarray, density: np.ndarray) -> float | None:
+    """Measure FWHM by linear interpolation on a strictly increasing grid."""
+    if velocity.size < 3 or density.size != velocity.size:
+        return None
+    if not (np.all(np.isfinite(velocity)) and np.all(np.isfinite(density))):
+        return None
+    if np.any(np.diff(velocity) <= 0):
+        return None
+    peak_index = int(np.argmax(density))
+    peak = float(density[peak_index])
+    if peak <= 0:
+        return None
+    half = peak / 2.0
+    left = None
+    right = None
+    for i in range(peak_index - 1, -1, -1):
+        if density[i] < half <= density[i + 1]:
+            delta = density[i + 1] - density[i]
+            frac = (half - density[i]) / delta if delta else 0.5
+            left = float(velocity[i] + frac * (velocity[i + 1] - velocity[i]))
+            break
+    for i in range(peak_index, density.size - 1):
+        if density[i] >= half > density[i + 1]:
+            delta = density[i + 1] - density[i]
+            frac = (half - density[i]) / delta if delta else 0.5
+            right = float(velocity[i] + frac * (velocity[i + 1] - velocity[i]))
+            break
+    return (right - left) if left is not None and right is not None and right > left else None
+
+
 def profile_statistics(velocity: np.ndarray, density: np.ndarray) -> dict[str, float | None]:
     if velocity.size < 3 or density.size != velocity.size:
         return {"centroid_km_s": None, "sigma_km_s": None, "fwhm_km_s": None, "wing_fraction": None}
@@ -195,7 +225,7 @@ def profile_statistics(velocity: np.ndarray, density: np.ndarray) -> dict[str, f
     centroid = float(np.trapz(velocity * density, velocity))
     variance = float(np.trapz(((velocity - centroid) ** 2) * density, velocity))
     sigma = math.sqrt(max(variance, 0.0))
-    fwhm = h2.fwhm_from_profile(velocity, density)
+    fwhm = fwhm_from_profile(velocity, density)
     blue = velocity <= centroid - 10.0
     red = velocity >= centroid + 10.0
     wing = 0.0
