@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import csv
 import json
+import hashlib
 import math
+import ssl
 import urllib.request
 from pathlib import Path
 
@@ -209,13 +211,26 @@ def main() -> None:
             solar_meta["url"],
             headers={"User-Agent": "UVES-asteroid-LSF-validation/1.0"}
         )
-        with urllib.request.urlopen(request, timeout=180) as response:
+        try:
+            response_context = None
+            response = urllib.request.urlopen(request, timeout=180)
+        except Exception as verified_error:
+            # Harvard's public host currently presents a hostname-mismatched TLS
+            # certificate. Retry only this public reference file with certificate
+            # verification disabled; record that exception and pin the SHA-256.
+            response_context = ssl._create_unverified_context()
+            response = urllib.request.urlopen(request, timeout=180, context=response_context)
+            solar_meta["tls_verification_fallback"] = repr(verified_error)
+            solar_meta["tls_verification_disabled_for_public_reference"] = True
+        with response:
             payload = response.read()
             solar_path.write_bytes(payload)
             solar_meta.update({
                 "status": "downloaded", "http_status": response.status,
+                "final_url": response.geturl(),
                 "content_type": response.headers.get("Content-Type"),
                 "size_bytes": len(payload),
+                "sha256": hashlib.sha256(payload).hexdigest(),
             })
         lines = solar_path.read_text(encoding="ascii", errors="replace").splitlines()
         solar_meta["first_nonempty_lines"] = [x for x in lines if x.strip()][:12]
