@@ -134,7 +134,7 @@ The reproducible extraction is \`scripts/eso_uves_squad_coadd_lsf_analysis.py\`.
 - ThAr arc-line Gaussian widths are instrumental diagnostics, but may not exactly equal the effective LSF of a resampled/coadded SQUAD 1D spectrum. Slit illumination, extraction, detector sampling, wavelength resampling, and coaddition can alter the effective response.
 - The \`XWidth\`-based estimate describes a Gaussian-equivalent width; it does not recover non-Gaussian wings or asymmetry of the full instrumental kernel.
 - The original SQUAD reduction archives now provide wavelength-resolved, per-exposure Gaussian-equivalent arc-line resolution diagnostics from `LINE_TABLE` products. These measurements are not the same as a full non-Gaussian effective LSF kernel for the final coadded spectrum.
-- The remaining coadd-level problem is to reconstruct the wavelength-dependent mixture of exposure-specific responses after extraction, resampling, clipping and coaddition. The published coarse resolution summaries are not pixel-weighted kernels. Any final coadd LSF model should be checked against the UPL input list and independently validated against unresolved or intrinsically narrow features where appropriate.
+- A first weight-aware empirical ThAr mixture has now been constructed from the final accepted UVES_popler order weights and order-resolved line profiles. It is not yet the exact effective science-coadd LSF: native-pixel profile propagation through the fractional-overlap redispersion operator and independent narrow-feature validation remain. See `docs/ESO_SQUAD_UVES_WEIGHTED_EMPIRICAL_COADD_LSF.md` for the method, results and limitations.
 
 ## Reproduction
 
@@ -147,6 +147,7 @@ Branch: \`eso-project-f-uves-lsf\`
 Latest successful provenance/QC1 extraction and arc timestamp match: https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/49803862245
 
 Date-matched QC1 results: `docs/ESO_SQUAD_UVES_QC1_DATE_MATCHED_RESULTS.md`\n\nRaw-arc timestamp matching results: `docs/ESO_SQUAD_UVES_QC1_ARC_TIMESTAMP_MATCH_RESULTS.md`
+\nWeighted empirical coadd LSF reconstruction: `docs/ESO_SQUAD_UVES_WEIGHTED_EMPIRICAL_COADD_LSF.md`
 
 Useful ESO documentation:
 - UVES wavelength-solution QC1 diagnostics: https://www.eso.org/observing/dfo/quality/UVES/qc/wave_qc1.html
