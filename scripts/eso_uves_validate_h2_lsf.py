@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""[run-uves-h2-lsf-validation] Cross-check the native-pixel UVES coadd LSF with published clean H2 lines.
+"""[run-uves-h2-lsf-validation] Widen scale range and re-check unregularized H2 LSF fits.
 
 The six J=3 transitions were identified as CLEAN by Rahmani et al. (2013),
 MNRAS 435, 861-878, Table B1 and Section 4. Their single-component fit gives
@@ -372,7 +372,7 @@ def fit_model(line_data, summary, profiles, model,
     # a literature spectrum that is part of the same SQUAD coadd.
     initial_b = b_prior_kms if use_prior else 3.5
     x0 = [initial_b, 1.0]
-    lower = [2.0 if use_prior else 0.5, 0.60]
+    lower = [2.0 if use_prior else 0.5, 0.20]
     upper = [5.0 if use_prior else 8.0, 1.50]
     for line in line_data:
         x0.extend([math.log(0.3), 0.0, 1.0, 0.0])
@@ -409,6 +409,9 @@ def fit_model(line_data, summary, profiles, model,
         "prior_chi2_not_counted_as_data": prior_chi2,
         "total_objective_chi2_including_prior": objective_chi2,
         "intrinsic_b_bounds_km_s": [0.5, 8.0] if not use_prior else [2.0, 5.0],
+        "instrumental_scale_bounds": [0.20, 1.50],
+        "at_lower_instrumental_scale_bound": bool(float(result.x[1]) <= lower[1] + 1e-5),
+        "at_upper_instrumental_scale_bound": bool(float(result.x[1]) >= upper[1] - 1e-5),
         "ndata": ndata,
         "n_parameters": npar,
         "dof": dof,
