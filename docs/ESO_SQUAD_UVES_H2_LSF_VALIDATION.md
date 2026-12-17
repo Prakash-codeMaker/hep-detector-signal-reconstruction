@@ -103,7 +103,7 @@ The corrected spectral-only ΔBIC(empirical − Gaussian) is **+1.551**, a small
 
 The intrinsic-width prior has a much larger effect on the fitted instrumental scale than on the relative model comparison. Under the 2013 prior the empirical/Gaussian scales are 0.878/0.865; under the 2007 prior they become 0.720/0.717. This exposes a strong intrinsic-width–instrumental-width degeneracy. Neither prior supports a meaningful preference for the empirical kernel, and a sub-unity scale should not be treated as a measured correction to the UVES LSF.
 
-The 2007 and 2013 published values differ by 0.43 km/s. Their formal difference is not used as a tension significance because the fit methods, line selections, wavelength calibration and possible data overlap differ. Resolving the exposure overlap is a prerequisite before treating the papers as independent priors or datasets.
+The 2007 and 2013 published values differ by 0.43 km/s. Their formal difference is not used as a tension significance because the fit methods, line selections and wavelength calibration differ. The exposure-overlap audit confirms that both cited observing programmes are represented in this coadd, so neither result is an independent prior or validation dataset for the full coadd.
 
 ## Conclusion and next steps
 
