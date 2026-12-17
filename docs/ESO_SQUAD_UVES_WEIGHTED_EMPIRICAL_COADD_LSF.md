@@ -3,7 +3,7 @@
 **Target:** J003023-181956 (SQUAD DR1 archive target label: he0027m1836)  
 **Working branch:** `eso-project-f-uves-lsf`  
 **Run date:** 2026-12-17  
-**Status:** weight-aware empirical ThAr mixture reproduced; exact final coadd response remains a forward-modelling task.
+**Status:** native-pixel forward-propagated empirical ThAr response reconstructed at 100 Å reference wavelengths; independent science-feature and slit-illumination validation remain open.
 
 ## What was reconstructed
 
@@ -65,22 +65,41 @@ The wing statistic is sensitive to sparse bands. For the 37 bands with at least 
 
 Compared with the earlier ±6-pixel extraction, the common-band median FWHM is stable (6.370 → 6.333 km/s; less than 1% change), while the median |v| ≥ 10 km/s fraction increases from 0.050% to 0.645%. This supports the concern that the narrower extraction window understated the empirical wings.
 
+## Native-pixel forward propagation through UVES_redispers
+
+The first weight-aware product above mixed the empirical order kernels after aggregating order weights over 100 Å bands. That was a useful intermediate result, but it did not yet apply the redispersion operator to each empirical profile.
+
+The follow-on run instruments the upstream `UVES_redispers.c` loop itself. For every contributing native science pixel, it exports the exact overlap fraction `fr = 1 - sfr - efr` used by UVES_popler, together with its native wavelength and pre-order-scale error. The forward model evaluates the appropriate input/chip/order empirical ThAr kernel at each native-pixel wavelength and forms the within-order redispersed response with the same `fr / error²` coefficients used by the reducer. It then combines those order responses with the final accepted, post-scaling and post-clipping order weights exported from `UVES_combine_region`.
+
+The resulting profiles are sampled on the released coadd pixel grid over ±50 km/s around each 100 Å reference centre. This is a native-pixel forward-propagated empirical response at those reference wavelengths; it is not a different kernel for every coadd pixel across the full spectrum.
+
+The successful forward-model run exported 217,755 native-pixel overlap records, used 130,989 of them in profiles with matching empirical kernels, and covered 5,539 output pixels across 72 reference wavelengths. Of the 72 reference wavelengths, 69 passed the automated coverage and grid-continuity checks; 5750, 6750 and 8450 Å were rejected for insufficient empirical-profile weight coverage.
+
+For a conservative summary, restrict the 69 accepted samples to those with at least 10 distinct input/order kernel contributors and at least 90% minimum output-pixel profile-weight coverage. This leaves 20 wavelengths from 3350 to 6650 Å. Across these 20 samples:
+- FWHM: median **6.368 km/s**, 16th–84th percentile **5.942–6.446 km/s**.
+- FWHM-derived resolving power: median **47,075**, 16th–84th percentile **46,505–50,454**.
+- Velocity-profile standard deviation: median **2.373 km/s**, 16th–84th percentile **2.305–2.509 km/s**.
+- Integrated area in the separate blue and red wings beyond |v − centroid| = 10 km/s: median **0.103%**, 16th–84th percentile **0.031–0.149%**.
+
+The conservative selection intentionally excludes bands whose numerical kernel has too few empirical input/order kernels, even when the coadd itself has good output-pixel weight coverage. Many redder wavelengths have only three or fewer independent input/order profile kernels; their widths and particularly their wing fractions should be treated as exploratory, not as equally well constrained. The full per-wavelength table and sampled profiles are retained in the workflow artifact.
+
 ## Interpretation and limitations
 
 This is a **weight-aware mixture of empirical extracted ThAr profiles**, tied to the actual final accepted UVES_popler order-level contribution weights. It is substantially more informative than averaging exposure resolving powers or using the scalar `ArcResolPower` field.
 
 It is not yet the exact effective LSF of the final science coadd:
-1. The empirical profile has not yet been forward-convolved through the full native-pixel integration and fractional pixel-overlap redispersion operator on the output wavelength grid. The current mixture accumulates order weights across 100 Å bands rather than constructing a separate kernel at every output pixel.
+1. The native-pixel overlap and inverse-variance redispersion coefficients are now included explicitly. The remaining wavelength sampling limitation is that the response is evaluated at 100 Å reference centres rather than at every output pixel throughout the full spectrum.
 2. ThAr lamp illumination and science-object illumination of the slit/extraction can differ.
 3. Sparse bands, particularly at the reddest edge, have low line/order counts even when their normalized order-weight coverage is high.
 4. Independent validation against unresolved or intrinsically narrow science features is still required.
 
-The next scientific milestone is to propagate each empirical native-pixel profile through the exact UVES_popler redispersion operator, combine those propagated profiles with the output-pixel contributor weights and clipping state, and test the resulting kernel against independent narrow science features.
+The next scientific milestone is an independent validation of the forward-propagated profiles against suitable narrow science features, while allowing for intrinsic absorption structure and differences between ThAr-lamp and science-object slit illumination. The 100 Å reference grid can then be refined where the data support it.
 
 ## Reproduction references
 
 - Profile extraction workflow run #19: https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/49999963962  
   Artifact ID: `17090966164`; SHA-256: `f2c0af56d6340b9244a806c6d18af45063e358983706b2b444c73cb70c537b7f`.
+- Native-pixel forward-model workflow run #20: https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50043601159
 - Weighted coadd workflow run #15: https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/50000510430  
   Artifact ID: `17091806069`; SHA-256: `bd3d8adbd0fd6b727a3119b8e7ddb47a662900e9262f4c322dc4f13609f863aa`.
 - Main profile script: `scripts/eso_uves_empirical_lsf_profiles.py`.
