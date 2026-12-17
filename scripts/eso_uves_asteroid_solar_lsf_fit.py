@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 from astropy.io import fits
-from scipy.ndimage import gaussian_filter1d
+from scipy.ndimage import gaussian_filter1d, percentile_filter
 from scipy.optimize import least_squares
 from scipy.signal import find_peaks
 
@@ -89,9 +89,10 @@ def choose_lines(solar_wave, solar_flux, wave_min, wave_max):
     return sorted(selected, key=lambda x: x[0])
 
 
-def fit_one_line(center, obs_wave, obs_flux, obs_err, solar_wave, solar_flux):
+def fit_one_line(center, global_shift, obs_wave, obs_flux, obs_err, solar_wave, solar_flux):
     c = C_KMS
-    obs_v = c * np.log(obs_wave / center)
+    expected_center = center * math.exp(global_shift / c)
+    obs_v = c * np.log(obs_wave / expected_center)
     keep = np.abs(obs_v) <= 24.0
     if np.count_nonzero(keep) < 10:
         return None
@@ -171,6 +172,53 @@ def fit_one_line(center, obs_wave, obs_flux, obs_err, solar_wave, solar_flux):
     }
 
 
+def estimate_global_shift(wave, flux, err, solar_wave, solar_flux):
+    """Cross-correlate the full extracted spectrum with the solar atlas."""
+    continuum = percentile_filter(flux, percentile=90, size=1201, mode="nearest")
+    continuum = np.where(np.isfinite(continuum) & (continuum > 0), continuum, np.nanmedian(flux[flux > 0]))
+    norm = flux / continuum
+    norm_err = err / continuum
+    stride = max(1, len(wave) // 12000)
+    w = wave[::stride]
+    f = norm[::stride]
+    e = norm_err[::stride]
+    valid = np.isfinite(w) & np.isfinite(f) & np.isfinite(e) & (e > 0) & (f > 0)
+    for lo, hi in TELLURIC_MASKS:
+        valid &= ~((w >= lo) & (w <= hi))
+    w, f, e = w[valid], f[valid], e[valid]
+    if w.size < 500:
+        raise RuntimeError("Too few valid pixels for global solar-template cross-correlation")
+    weight = 1.0 / np.maximum(e, np.nanmedian(e) * 0.2) ** 2
+    weight = np.minimum(weight, np.nanpercentile(weight, 90))
+    obs_resid = f - 1.0
+    shifts = np.arange(-100.0, 100.01, 1.0)
+    scores = []
+    for shift in shifts:
+        ref = np.interp(
+            w * math.exp(-shift / C_KMS), solar_wave, solar_flux,
+            left=np.nan, right=np.nan
+        )
+        good = np.isfinite(ref)
+        if np.count_nonzero(good) < 300:
+            scores.append(-np.inf)
+            continue
+        a = obs_resid[good]
+        b = ref[good] - 1.0
+        wt = weight[good]
+        numerator = float(np.sum(wt * a * b))
+        denominator = math.sqrt(float(np.sum(wt * a * a) * np.sum(wt * b * b)))
+        scores.append(numerator / denominator if denominator > 0 else -np.inf)
+    scores = np.asarray(scores)
+    best = int(np.nanargmax(scores))
+    shift = float(shifts[best])
+    if 0 < best < len(shifts) - 1:
+        y0, y1, y2 = scores[best - 1:best + 2]
+        denom = y0 - 2 * y1 + y2
+        if np.isfinite(denom) and denom != 0:
+            shift += float(0.5 * (y0 - y2) / denom)
+    return shift, float(scores[best])
+
+
 def read_product(path):
     with fits.open(path, memmap=False) as hdul:
         tab = hdul["SPECTRUM"].data
@@ -233,14 +281,16 @@ def main():
         if high <= low:
             product_rows.append({"dp_id": dp_id, "status": "no_solar_template_overlap"})
             continue
+        global_shift, xcorr_score = estimate_global_shift(wave, flux, err, solar_wave, solar_flux)
         lines = choose_lines(solar_wave, solar_flux, low, high)
         fitted = []
         for center, prominence, depth in lines:
-            obs_mask = np.abs(wave - center) <= 0.30
+            expected_center = center * math.exp(global_shift / C_KMS)
+            obs_mask = np.abs(C_KMS * np.log(wave / expected_center)) <= 24.0
             if np.count_nonzero(obs_mask) < 10:
                 continue
             fit = fit_one_line(
-                center, wave[obs_mask], flux[obs_mask], err[obs_mask],
+                center, global_shift, wave[obs_mask], flux[obs_mask], err[obs_mask],
                 solar_wave, solar_flux
             )
             if fit is not None:
@@ -264,6 +314,8 @@ def main():
                 "date_obs": date_obs, "exptime_s": exptime,
                 "setting": setting, "status": "fit_complete",
                 "candidate_lines": len(lines), "accepted_line_fits": len(fitted),
+                "global_solar_velocity_shift_km_s": global_shift,
+                "global_cross_correlation_score": xcorr_score,
                 "median_fwhm_km_s": med_fwhm, "robust_scatter_fwhm_km_s": mad_fwhm,
                 "median_resolving_power": C_KMS / med_fwhm,
                 "published_R_candidates": pub_r,
@@ -279,6 +331,8 @@ def main():
                 "dp_id": dp_id, "obs_id": obs_id, "object": object_name,
                 "date_obs": date_obs, "status": "no_accepted_line_fits",
                 "candidate_lines": len(lines), "accepted_line_fits": 0,
+                "global_solar_velocity_shift_km_s": global_shift,
+                "global_cross_correlation_score": xcorr_score,
             })
 
     with (OUT / "asteroid_solar_line_fits.csv").open("w", newline="", encoding="utf-8") as stream:
