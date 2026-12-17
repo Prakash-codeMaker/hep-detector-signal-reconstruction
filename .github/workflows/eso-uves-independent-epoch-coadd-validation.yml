@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - eso-project-f-uves-lsf
+      - eso-project-uves-asteroid-lsf-validation
 
 permissions:
   contents: read
@@ -62,3 +63,25 @@ jobs:
             independent_epoch_coadd_validation/recent_2010_2012/analysis/*.log
           retention-days: 30
           if-no-files-found: warn
+
+  asteroid-archive-inventory:
+    if: contains(github.event.head_commit.message, '[run-uves-asteroid-archive-inventory]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install ESO archive query client
+        run: python -m pip install --upgrade pyvo astropy
+      - name: Query ESO UVES archive for published asteroid observations
+        run: python scripts/eso_uves_asteroid_archive_inventory.py
+      - name: Upload archive inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eso-uves-asteroid-archive-inventory
+          path: asteroid_lsf_results/
+          if-no-files-found: error
+          retention-days: 30
