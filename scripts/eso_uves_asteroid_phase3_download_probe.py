@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download and inspect matched ESO Phase-3 asteroid spectra; retrieve a versioned high-resolution solar FTS atlas.
+"""Download and inspect matched ESO Phase-3 asteroid spectra; retrieve the IAG high-resolution solar flux atlas.
 
 Selection is deliberately restricted to single-night 2010 Ceres and 2012
 IRIS/EROS OBs that match the published asteroid log and whose raw OB IDs join
