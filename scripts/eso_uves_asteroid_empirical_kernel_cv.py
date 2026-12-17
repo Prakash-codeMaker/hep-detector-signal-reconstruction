@@ -27,7 +27,7 @@ OUT = ROOT / "asteroid_solar_empirical_kernel_cv"
 C_KMS = 299792.458
 KERNEL_DV = 0.5
 KERNEL_V = np.arange(-15.0, 15.0 + KERNEL_DV, KERNEL_DV)
-SMOOTH_WEIGHT = 3.0
+SMOOTH_WEIGHT = 100.0
 N_ALTERNATIONS = 7
 
 
