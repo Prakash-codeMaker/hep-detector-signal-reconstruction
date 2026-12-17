@@ -251,6 +251,65 @@ def fit_model_fixed_native_scale(line_data, summary, profiles, model,
     }
 
 
+def fit_two_component_native_scale(line_data, summary, profiles, model):
+    """Unregularized two-component Doppler absorption fit at fixed native LSF scale."""
+    x0 = [1.0, 1.9, 4.0]
+    lower = [0.2, 0.2, 0.0]
+    upper = [5.0, 5.0, 12.0]
+    for line in line_data:
+        # Two component optical depths, common line shift, and local continuum.
+        x0.extend([math.log(0.25), math.log(0.02), 0.0, 1.0, 0.0])
+        lower.extend([-10.0, -10.0, -5.0, 0.80, -0.15])
+        upper.extend([6.0, 6.0, 5.0, 1.20, 0.15])
+
+    def residual(params):
+        b1, b2, delta_v = map(float, params[:3])
+        output = []
+        idx = 3
+        for line in line_data:
+            log_tau1, log_tau2, vshift, c0, c1 = params[idx:idx + 5]
+            idx += 5
+            tau1, tau2 = math.exp(float(log_tau1)), math.exp(float(log_tau2))
+            intrinsic = np.exp(
+                -tau1 * np.exp(-((FINE_V - vshift) / b1) ** 2)
+                -tau2 * np.exp(-((FINE_V - vshift - delta_v) / b2) ** 2)
+            )
+            kern = fine_kernel(line["sample_wavelength_A"], summary, profiles,
+                               model, scale=1.0)
+            conv = np.convolve(intrinsic, kern, mode="same") * FINE_DV
+            absorption = np.interp(line["v"], FINE_V, conv)
+            continuum = c0 + c1 * (line["v"] / 28.0)
+            output.extend((continuum * absorption - line["flux"]) / line["error"])
+        return np.asarray(output, dtype=float)
+
+    result = least_squares(
+        residual, np.asarray(x0),
+        bounds=(np.asarray(lower), np.asarray(upper)),
+        max_nfev=5000, loss="linear", x_scale="jac",
+    )
+    spectral_residual = residual(result.x)
+    chi2 = float(np.sum(spectral_residual ** 2))
+    ndata = int(sum(line["n_pixels"] for line in line_data))
+    npar = int(len(result.x))
+    dof = max(ndata - npar, 1)
+    return {
+        "success": bool(result.success),
+        "message": str(result.message),
+        "intrinsic_b1_km_s": float(result.x[0]),
+        "intrinsic_b2_km_s": float(result.x[1]),
+        "component_separation_km_s": float(result.x[2]),
+        "instrumental_scale": 1.0,
+        "instrumental_scale_fixed": True,
+        "spectral_chi2": chi2,
+        "reduced_chi2": chi2 / dof,
+        "bic": chi2 + npar * math.log(max(ndata, 2)),
+        "ndata": ndata,
+        "n_parameters": npar,
+        "dof": dof,
+        "parameters": result.x.tolist(),
+    }
+
+
 def match_literature_exposure_sets(fits_path: Path):
     """Match literature exposure logs against the coadd ExposureInfo DP IDs.
 
@@ -533,6 +592,38 @@ def main():
     gaussian_fixed_native = fit_model_fixed_native_scale(
         lines, summary, profiles, "gaussian", use_prior=False
     )
+    # The published Rahmani analysis considered single- and two-component
+    # Voigt profiles and marginally favoured two components. This simplified
+    # two-Doppler-component fit tests whether that physical structure changes
+    # the empirical-versus-Gaussian kernel-shape comparison.
+    empirical_two_component = fit_two_component_native_scale(
+        lines, summary, profiles, "empirical"
+    )
+    gaussian_two_component = fit_two_component_native_scale(
+        lines, summary, profiles, "gaussian"
+    )
+    leave_one_out_two_component = []
+    for excluded in lines:
+        subset = [line for line in lines if line["id"] != excluded["id"]]
+        loo_emp_two = fit_two_component_native_scale(
+            subset, summary, profiles, "empirical"
+        )
+        loo_gau_two = fit_two_component_native_scale(
+            subset, summary, profiles, "gaussian"
+        )
+        leave_one_out_two_component.append({
+            "excluded_line": excluded["id"],
+            "delta_bic_empirical_minus_gaussian": (
+                loo_emp_two["bic"] - loo_gau_two["bic"]
+            ),
+            "empirical_b1_km_s": loo_emp_two["intrinsic_b1_km_s"],
+            "empirical_b2_km_s": loo_emp_two["intrinsic_b2_km_s"],
+            "empirical_separation_km_s": loo_emp_two["component_separation_km_s"],
+            "gaussian_b1_km_s": loo_gau_two["intrinsic_b1_km_s"],
+            "gaussian_b2_km_s": loo_gau_two["intrinsic_b2_km_s"],
+            "gaussian_separation_km_s": loo_gau_two["component_separation_km_s"],
+        })
+
     leave_one_out_fixed_native = []
     for excluded in lines:
         subset = [line for line in lines if line["id"] != excluded["id"]]
@@ -652,6 +743,16 @@ def main():
         "primary_fixed_native_scale_delta_bic_empirical_minus_gaussian": (
             empirical_fixed_native["bic"] - gaussian_fixed_native["bic"]
         ),
+        "two_component_fixed_native_scale_fit_empirical": empirical_two_component,
+        "two_component_fixed_native_scale_fit_gaussian": gaussian_two_component,
+        "two_component_fixed_native_scale_delta_bic_empirical_minus_gaussian": (
+            empirical_two_component["bic"] - gaussian_two_component["bic"]
+        ),
+        "two_component_fixed_native_scale_leave_one_line_out": leave_one_out_two_component,
+        "two_component_fixed_native_scale_leave_one_line_out_delta_bic_range": [
+            min(x["delta_bic_empirical_minus_gaussian"] for x in leave_one_out_two_component),
+            max(x["delta_bic_empirical_minus_gaussian"] for x in leave_one_out_two_component),
+        ],
         "primary_fixed_native_scale_leave_one_line_out": leave_one_out_fixed_native,
         "primary_fixed_native_scale_leave_one_line_out_delta_bic_range": [
             min(x["delta_bic_empirical_minus_gaussian"] for x in leave_one_out_fixed_native),
@@ -719,13 +820,13 @@ programmes cited in the earlier Noterdaeme et al. (2007) study. Therefore
 neither literature width is an independent prior for this coadd.
 
 The free-scale fits are unregularized, with a broad positive b interval, and
-show the intrinsic-width/instrumental-scale degeneracy. A second, controlled
+show the intrinsic-width/instrumental-scale degeneracy. The primary controlled
 shape comparison fixes the instrumental scale at 1.0 (the measured
-forward-propagated native-kernel width) and fits intrinsic b from the science
-pixels. This fixed-native-scale fit is the primary empirical-vs-Gaussian
-shape test; it does not claim that the absolute LSF scale has been independently
-validated. The two literature widths are retained only as sensitivity fits.
-Each line has its own optical depth, centroid and local continuum.
+forward-propagated native-kernel width) and compares the empirical profile with
+a same-FWHM Gaussian. Both single- and two-component Doppler absorption models
+are fitted; the latter addresses the two-component H2 structure discussed by
+Rahmani et al. (2013). The two literature widths are retained only as
+sensitivity fits because their exposure sets overlap the coadd.
 
 Exposure cross-match tables are written to rahmani_2013_exposure_timestamp_matches.csv and noterdaeme_2007_programme_archive_products.csv. See h2_lsf_validation_summary.json and h2_clean_line_fits.csv.
 """
@@ -738,6 +839,10 @@ Exposure cross-match tables are written to rahmani_2013_exposure_timestamp_match
         "fixed_native_scale_empirical_fit": empirical_fixed_native,
         "fixed_native_scale_gaussian_fit": gaussian_fixed_native,
         "fixed_native_scale_delta_bic": summary_out["primary_fixed_native_scale_delta_bic_empirical_minus_gaussian"],
+        "two_component_empirical": empirical_two_component,
+        "two_component_gaussian": gaussian_two_component,
+        "two_component_delta_bic": summary_out["two_component_fixed_native_scale_delta_bic_empirical_minus_gaussian"],
+        "two_component_leave_one_line_out": leave_one_out_two_component,
         "fixed_native_scale_leave_one_line_out": leave_one_out_fixed_native,
         "exposure_provenance_crossmatch": exposure_overlap,
         "empirical_2013_prior_sensitivity": empirical,
