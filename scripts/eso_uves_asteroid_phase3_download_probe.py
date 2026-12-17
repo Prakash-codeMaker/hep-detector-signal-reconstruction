@@ -258,6 +258,71 @@ def main() -> None:
     except Exception as exc:
         solar_meta.update({"status": "download_or_parse_error", "error": repr(exc)})
 
+    # Download the telluric-corrected IAG atlas for the red arm. Its FITS
+    # flags identify less reliable regions and will be used to mask them.
+    telfree_meta = {
+        "source": "Baker et al. 2020, telluric-corrected IAG Solar Flux Atlas",
+        "doi": "10.5281/zenodo.3598136",
+        "status": "not_attempted",
+    }
+    try:
+        zenodo_url = "https://zenodo.org/api/records/3598136"
+        with urllib.request.urlopen(
+            urllib.request.Request(zenodo_url, headers={"User-Agent": "UVES-asteroid-LSF-validation/1.0"}),
+            timeout=180
+        ) as response:
+            record = json.loads(response.read().decode("utf-8"))
+        file_info = next(
+            x for x in record.get("files", [])
+            if x.get("key") == "iag_telfree_solaratlas.fits"
+        )
+        download_url = file_info.get("links", {}).get("self")
+        if not download_url:
+            download_url = "https://zenodo.org/records/3598136/files/iag_telfree_solaratlas.fits?download=1"
+        telfree_path = solar_dir / "iag_telfree_solaratlas.fits"
+        with urllib.request.urlopen(
+            urllib.request.Request(download_url, headers={"User-Agent": "UVES-asteroid-LSF-validation/1.0"}),
+            timeout=240
+        ) as response:
+            telfree_bytes = response.read()
+            telfree_path.write_bytes(telfree_bytes)
+        telfree_meta.update({
+            "status": "downloaded",
+            "filename": file_info.get("key"),
+            "size_bytes": len(telfree_bytes),
+            "md5_expected": file_info.get("checksum"),
+            "download_url": download_url,
+        })
+        with fits.open(telfree_path, memmap=False) as hdul:
+            hdu_info = []
+            for hdu in hdul:
+                data = hdu.data
+                names = list(getattr(data, "names", []) or [])
+                hdu_info.append({
+                    "extname": str(hdu.header.get("EXTNAME", hdu.name)),
+                    "shape": list(data.shape) if getattr(data, "shape", None) else None,
+                    "columns": names,
+                })
+                if names:
+                    upper = {name.upper(): name for name in names}
+                    if {"V", "S", "ERR", "FLAGS"}.issubset(upper):
+                        v = np.asarray(data[upper["V"]][0], dtype=float).ravel()
+                        s = np.asarray(data[upper["S"]][0], dtype=float).ravel()
+                        flags = np.asarray(data[upper["FLAGS"]][0]).ravel()
+                        telfree_meta["array_summary"] = {
+                            "points": int(v.size),
+                            "wavelength_min_A": float(np.min(1.0e8 / v)),
+                            "wavelength_max_A": float(np.max(1.0e8 / v)),
+                            "flag_values": {
+                                str(k): int(n) for k, n in zip(*np.unique(flags, return_counts=True))
+                            },
+                            "flux_min": float(np.nanmin(s)),
+                            "flux_max": float(np.nanmax(s)),
+                        }
+            telfree_meta["hdus"] = hdu_info
+    except Exception as exc:
+        telfree_meta.update({"status": "download_or_inspection_error", "error": repr(exc)})
+
     summary = {
         "status": "download_and_fits_inspection_complete" if inspected else "download_attempt_complete_no_inspectable_files",
         "selection": {
@@ -274,6 +339,7 @@ def main() -> None:
         "downloads": download_results,
         "inspected_files": inspected,
         "solar_reference": solar_meta,
+        "telluric_corrected_solar_reference": telfree_meta,
         "scientific_limits": [
             "Phase-3 spectra are pipeline products, not the original unmerged per-exposure orders used in the paper.",
             "A Phase-3 obs_id to raw ob_id match establishes observation-block provenance; it does not guarantee a one-to-one raw exposure mapping if an OB contains multiple frames.",
