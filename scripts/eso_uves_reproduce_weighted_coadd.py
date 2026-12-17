@@ -191,7 +191,7 @@ def patch_upstream_source() -> None:
             raise RuntimeError("Unexpected UVES_redispers object-spectrum anchor")
         rsrc = rsrc.replace(object_anchor, open_code + object_anchor, 1)
 
-        pixel_anchor = "      if (spec->or[l].st[k]==1) {"
+        pixel_anchor = "if (spec->or[l].st[k]==1) {"
         export_code = r"""      if (spec->or[l].st[k]==1) {
         /* Sample only native pixels within the empirical kernel support of
            the nearest 100-A band centre. The wavelength and overlap are in
