@@ -6,7 +6,9 @@ separately from the final accepted order-level redispersed fluxes/weights. Each
 epoch is tested with the H2 intrinsic-width constraint reported from the other
 epoch. Native-pixel LSF kernels are independently reconstructed for each
 epoch by filtering the exact UVES_redispers overlap records and empirical
-per-input/order ThAr kernels.
+per-input/order ThAr kernels. Empirical-versus-Gaussian shape fits hold the
+subset's own forward-propagated LSF scale fixed at 1.0 to avoid the severe
+intrinsic-width/instrumental-scale degeneracy found in free-scale fits.
 
 Important limitation: the subset spectra inherit per-order scaling and final
 large-error/sigma-clipping decisions from the full 84-input UVES_popler run.
@@ -563,18 +565,31 @@ def fit_cross_epoch_h2(cohort: str, products: dict[str, Any]) -> dict[str, Any]:
         diag_path.write_text(json.dumps(flux_diagnostics, indent=2, allow_nan=False), encoding="utf-8")
         prior_b = cohort_cfg["prior_b_km_s"]
         prior_err = cohort_cfg["prior_error_km_s"]
-        empirical = h2.fit_model(lines, summary, profiles, "empirical", prior_b, prior_err)
-        gaussian = h2.fit_model(lines, summary, profiles, "gaussian", prior_b, prior_err)
+        # The intrinsic-width prior comes from the opposite, programme-disjoint
+        # epoch. Hold the subset's own forward-modelled instrumental scale at
+        # 1.0 to compare kernel shape without a free LSF-scale degeneracy.
+        empirical = h2.fit_model_fixed_native_scale(
+            lines, summary, profiles, "empirical", prior_b, prior_err, use_prior=True
+        )
+        gaussian = h2.fit_model_fixed_native_scale(
+            lines, summary, profiles, "gaussian", prior_b, prior_err, use_prior=True
+        )
         loo = []
         for omitted in lines:
             remaining = [line for line in lines if line["id"] != omitted["id"]]
             if len(remaining) < 2:
                 continue
-            em = h2.fit_model(remaining, summary, profiles, "empirical", prior_b, prior_err)
-            ga = h2.fit_model(remaining, summary, profiles, "gaussian", prior_b, prior_err)
+            em = h2.fit_model_fixed_native_scale(
+                remaining, summary, profiles, "empirical", prior_b, prior_err, use_prior=True
+            )
+            ga = h2.fit_model_fixed_native_scale(
+                remaining, summary, profiles, "gaussian", prior_b, prior_err, use_prior=True
+            )
             loo.append({
                 "omitted_line": omitted["id"],
                 "delta_bic_empirical_minus_gaussian": em["bic"] - ga["bic"],
+                "empirical_b_km_s": em["b_km_s"],
+                "gaussian_b_km_s": ga["b_km_s"],
             })
         return {
             "status": "complete",
@@ -593,7 +608,9 @@ def fit_cross_epoch_h2(cohort: str, products: dict[str, Any]) -> dict[str, Any]:
                 min(x["delta_bic_empirical_minus_gaussian"] for x in loo),
                 max(x["delta_bic_empirical_minus_gaussian"] for x in loo),
             ] if loo else None,
-            "interpretation": "The H2 data pixels and the literature intrinsic-width prior are from non-overlapping epoch groups. However, the split spectra inherit order scaling and final clipping decisions from the full coadd; this is not a completely independent UVES_popler reduction.",
+            "instrumental_scale_fixed": 1.0,
+            "spectral_bic_excludes_prior_penalty": True,
+            "interpretation": "The H2 data pixels and literature intrinsic-width prior are from non-overlapping epoch groups. Fits hold the cohort-specific forward-propagated LSF scale at 1.0 and exclude the prior penalty from spectral BIC. Split spectra still inherit order scaling and final clipping from the full coadd; this is disjoint-exposure cross-validation, not a fully independent UVES_popler reduction.",
         }
     finally:
         h2.fine_kernel = old_fine_kernel
@@ -630,7 +647,7 @@ def main() -> None:
     summary = {
         "status": "complete",
         "target": "HE 0027-1836 / J003023-181956",
-        "method": "disjoint-epoch reconstruction from the final accepted UVES_popler order-level redispersed contributions",
+        "method": "disjoint-epoch reconstruction from accepted UVES_popler order-level redispersed contributions; fixed-native-scale empirical/Gaussian fits with cross-epoch intrinsic-width priors",
         "epoch_groups": {
             "archive_2003_2004": sorted(OLD_PROGRAMMES),
             "recent_2010_2012": [NEW_PROGRAMME],
@@ -643,7 +660,7 @@ def main() -> None:
             "The split spectra are reconstructed from per-order redispersed fluxes and inverse-variance weights accepted in the full 84-input coadd.",
             "Per-order scaling factors and large-error/sigma-clipping decisions are inherited from the full coadd rather than refit independently for each epoch subset.",
             "Both groups use the same UVES instrument and target; slit illumination, setup, seeing and epoch-dependent wavelength shifts can still differ.",
-            "The comparison tests empirical ThAr kernels against same-FWHM Gaussian kernels; it does not by itself prove a non-Gaussian science-object LSF advantage.",
+            "The comparison tests empirical ThAr kernels against same-FWHM Gaussian kernels at each cohort's forward-propagated native scale; it does not by itself prove a non-Gaussian science-object LSF advantage.",
         ],
         "interpretation": "This is a stronger disjoint-exposure cross-validation than fitting the full coadd with a literature prior derived from overlapping exposures. It remains conditional on reduction metadata inherited from the full coadd and should not be described as a fully independent reduction.",
     }
