@@ -90,7 +90,7 @@ def read_uvpopler_order_bounds(hdul):
             value = str(card.value).strip()
             for key in ("FABSORD", "LABSORD"):
                 if key not in found:
-                    match = re.search(rf"\\b{key}\\s*[,=]?\\s*(-?\\d+)\\b", value)
+                    match = re.search(rf"\b{key}\s*[,=]?\s*(-?\d+)\b", value)
                     if match:
                         found[key] = int(match.group(1))
         if "FABSORD" in found and "LABSORD" in found:
