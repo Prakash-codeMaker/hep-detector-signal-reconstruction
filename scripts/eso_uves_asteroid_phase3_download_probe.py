@@ -11,8 +11,10 @@ from __future__ import annotations
 import csv
 import json
 import math
+import urllib.request
 from pathlib import Path
 
+import numpy as np
 from astropy.io import fits
 from astroquery.eso import Eso
 
@@ -66,6 +68,10 @@ def inspect_fits(path: Path, dp_id: str, meta: dict) -> dict:
                 "extname": str(hdr.get("EXTNAME", hdu.name)),
                 "data_shape": list(data.shape) if getattr(data, "shape", None) else None,
                 "columns": names,
+                "column_metadata": [
+                    {"name": col.name, "format": col.format, "unit": col.unit, "dim": col.dim}
+                    for col in getattr(hdu, "columns", [])
+                ],
                 "header": {
                     key: scalar(hdr.get(key))
                     for key in (
@@ -86,11 +92,31 @@ def inspect_fits(path: Path, dp_id: str, meta: dict) -> dict:
                 flux_key = next((upper[x] for x in ("FLUX", "SPEC", "SCI") if x in upper), None)
                 err_key = next((upper[x] for x in ("ERR", "ERROR", "SIGMA") if x in upper), None)
                 if wave_key or flux_key:
-                    item["spectrum_arrays"].append({
+                    detail = {
                         "hdu": index, "extname": info["extname"],
                         "wave_column": wave_key, "flux_column": flux_key,
                         "error_column": err_key, "row_count": len(data),
-                    })
+                    }
+                    if wave_key:
+                        wave = np.asarray(data[wave_key][0], dtype=float).ravel()
+                        detail.update({
+                            "wave_points": int(wave.size),
+                            "wave_min": float(np.nanmin(wave)),
+                            "wave_max": float(np.nanmax(wave)),
+                            "wave_median_step": float(np.nanmedian(np.diff(wave))) if wave.size > 1 else None,
+                        })
+                    if flux_key:
+                        flux = np.asarray(data[flux_key][0], dtype=float).ravel()
+                        detail.update({
+                            "flux_points": int(flux.size),
+                            "flux_median": float(np.nanmedian(flux)),
+                            "flux_p01": float(np.nanpercentile(flux, 1)),
+                            "flux_p99": float(np.nanpercentile(flux, 99)),
+                        })
+                    if err_key:
+                        err = np.asarray(data[err_key][0], dtype=float).ravel()
+                        detail["error_median"] = float(np.nanmedian(err))
+                    item["spectrum_arrays"].append(detail)
             elif getattr(data, "ndim", 0) >= 1:
                 item["spectrum_arrays"].append({
                     "hdu": index, "extname": info["extname"],
@@ -171,6 +197,41 @@ def main() -> None:
                         "inspection_error": repr(exc),
                     })
 
+    # Kurucz et al. (2005) telluric-corrected solar flux atlas used in the
+    # published asteroid/solar comparison. Keep the original bytes and record
+    # parse diagnostics; no LSF fit is performed in this probe.
+    solar_dir = OUT / "solar_reference"
+    solar_dir.mkdir(exist_ok=True)
+    solar_path = solar_dir / "kurucz_fluxspliced_2005.txt"
+    solar_meta = {"url": "https://kurucz.harvard.edu/sun/fluxatlas2005/fluxspliced.2005"}
+    try:
+        request = urllib.request.Request(
+            solar_meta["url"],
+            headers={"User-Agent": "UVES-asteroid-LSF-validation/1.0"}
+        )
+        with urllib.request.urlopen(request, timeout=180) as response:
+            payload = response.read()
+            solar_path.write_bytes(payload)
+            solar_meta.update({
+                "status": "downloaded", "http_status": response.status,
+                "content_type": response.headers.get("Content-Type"),
+                "size_bytes": len(payload),
+            })
+        lines = solar_path.read_text(encoding="ascii", errors="replace").splitlines()
+        solar_meta["first_nonempty_lines"] = [x for x in lines if x.strip()][:12]
+        try:
+            arr = np.loadtxt(solar_path, comments=("#", "!", ";"), ndmin=2)
+            solar_meta["numeric_parse"] = {
+                "status": "success", "shape": list(arr.shape),
+                "first_row": arr[0].tolist(), "last_row": arr[-1].tolist(),
+                "column_min": np.nanmin(arr, axis=0).tolist(),
+                "column_max": np.nanmax(arr, axis=0).tolist(),
+            }
+        except Exception as exc:
+            solar_meta["numeric_parse"] = {"status": "failed", "error": repr(exc)}
+    except Exception as exc:
+        solar_meta.update({"status": "download_error", "error": repr(exc)})
+
     summary = {
         "status": "download_and_fits_inspection_complete" if inspected else "download_attempt_complete_no_inspectable_files",
         "selection": {
@@ -186,6 +247,7 @@ def main() -> None:
         },
         "downloads": download_results,
         "inspected_files": inspected,
+        "solar_reference": solar_meta,
         "scientific_limits": [
             "Phase-3 spectra are pipeline products, not the original unmerged per-exposure orders used in the paper.",
             "A Phase-3 obs_id to raw ob_id match establishes observation-block provenance; it does not guarantee a one-to-one raw exposure mapping if an OB contains multiple frames.",
