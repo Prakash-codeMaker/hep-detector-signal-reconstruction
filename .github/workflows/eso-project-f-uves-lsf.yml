@@ -235,6 +235,43 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  squad-coadd-lsf-analysis:
+    if: contains(github.event.head_commit.message, '[run-squad-coadd-analysis]')
+    needs: [squad-archive-probe, squad-line-table-analysis]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install final-coadd FITS analysis dependencies
+        run: python -m pip install --no-cache-dir "numpy<2" astropy
+      - name: Download official SQUAD reduction and final-spectrum archive products
+        uses: actions/download-artifact@v4
+        with:
+          name: eso-uves-squad-archive-probe
+          run-id: ${{ github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .
+      - name: Download original per-exposure LINE_TABLE analysis
+        uses: actions/download-artifact@v4
+        with:
+          name: eso-uves-original-line-table-analysis
+          run-id: ${{ github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: squad_archive_probe/lsf_analysis
+      - name: Analyse the published coadd resolution metadata and validate against original LINE_TABLEs
+        run: python scripts/eso_uves_squad_coadd_lsf_analysis.py
+      - name: Upload final-coadd LSF metadata and cross-check results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eso-uves-squad-coadd-lsf-analysis
+          path: squad_archive_probe/coadd_lsf_analysis/
+          retention-days: 14
+          if-no-files-found: error
+
   headsort-selection-audit:
     if: contains(github.event.head_commit.message, '[run-headsort-audit]')
     runs-on: ubuntu-22.04
