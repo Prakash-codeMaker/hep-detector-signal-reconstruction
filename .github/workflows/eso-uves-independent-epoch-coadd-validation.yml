@@ -64,7 +64,7 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
-  # Independent asteroid science-LSF cross-check: archive inventory, FITS, solar atlas, Doppler alignment, and quality-screened fits.
+  # Independent asteroid science-LSF cross-check plus setup-matched raw ThAr/QC1 diagnostics.
   asteroid-archive-inventory:
     if: contains(github.event.head_commit.message, '[run-uves-asteroid-archive-inventory]')
     runs-on: ubuntu-latest
