@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+"""Cross-check the native-pixel UVES coadd LSF with published clean H2 lines.
+
+The six J=3 transitions were identified as CLEAN by Rahmani et al. (2013),
+MNRAS 435, 861-878, Table B1 and Section 4. Their single-component fit gives
+b(J=3)=3.34 +/- 0.14 km/s. This is a literature-informed consistency test,
+not a fully independent instrument calibration: the publication used related
+UVES observations of the same target and assumed an instrumental resolution.
+
+Inputs are the reproduced UVES_popler FITS spectrum and the native-pixel
+forward-propagated empirical LSF products from workflow run 20.
+"""
+from __future__ import annotations
+
+import csv
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+from astropy.io import fits
+from scipy.optimize import least_squares
+
+ROOT = Path.cwd()
+FITS_PATH = ROOT / "weighted_coadd_run" / "reproduced.fits"
+LSF_SUMMARY = ROOT / "weighted_coadd_results" / "native_pixel_forward_coadd_lsf_summary.csv"
+LSF_PROFILES = ROOT / "weighted_coadd_results" / "native_pixel_forward_coadd_velocity_kernels.csv"
+OUT = ROOT / "h2_lsf_validation"
+OUT.mkdir(parents=True, exist_ok=True)
+
+C_KMS = 299792.458
+B_J3_KMS = 3.34
+B_J3_ERR_KMS = 0.14
+FINE_DV = 0.10
+FINE_V = np.arange(-70.0, 70.0 + FINE_DV / 2, FINE_DV)
+
+# Six J=3 transitions explicitly classified CLEAN in Rahmani et al. (2013),
+# Section 4 and Fig. C1. The redshifts are their Table B1 single-component fits.
+H2_LINES = [
+    {"id": "L10P3", "rest_A": 987.7688, "z_literature": 2.401852},
+    {"id": "W0Q3",  "rest_A": 1012.6796, "z_literature": 2.401850},
+    {"id": "L5R3",  "rest_A": 1041.1588, "z_literature": 2.401850},
+    {"id": "L4P3",  "rest_A": 1056.4714, "z_literature": 2.401852},
+    {"id": "L2P3",  "rest_A": 1084.5603, "z_literature": 2.401857},
+    {"id": "L1P3",  "rest_A": 1099.7872, "z_literature": 2.401849},
+]
+
+
+def read_spectrum(path: Path):
+    if not path.exists():
+        raise FileNotFoundError(f"Missing coadd FITS: {path}")
+    with fits.open(path, memmap=False) as hdul:
+        data = np.asarray(hdul[0].data, dtype=float)
+        hdr = hdul[0].header.copy()
+    if data.ndim != 2 or data.shape[0] < 5:
+        raise RuntimeError(f"Unexpected UVES_popler primary array shape {data.shape}; expected (9, npix)")
+    npix = data.shape[1]
+    pixels = np.arange(npix, dtype=float)
+    crpix = float(hdr.get("CRPIX1", 1.0))
+    crval = float(hdr["CRVAL1"])
+    cdelt = float(hdr.get("CD1_1", hdr.get("CDELT1")))
+    if str(hdr.get("CTYPE1", "")).upper() == "LOGLIN" or int(hdr.get("DC-FLAG", 0)) == 1:
+        wave = 10.0 ** (crval + (pixels + 1.0 - crpix) * cdelt)
+    else:
+        wave = crval + (pixels + 1.0 - crpix) * cdelt
+    flux = data[0]
+    error = data[1]
+    status = data[4]
+    valid = (status == 1) & np.isfinite(flux) & np.isfinite(error) & (error > 0)
+    return wave, flux, error, valid, hdr
+
+
+def read_lsf_products(summary_path: Path, profiles_path: Path):
+    if not summary_path.exists() or not profiles_path.exists():
+        raise FileNotFoundError("Native-pixel forward LSF CSV products are missing")
+    summary = {}
+    with summary_path.open(newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            sample = int(round(float(row["sample_wavelength_A"])))
+            summary[sample] = {
+                k: float(row[k]) for k in (
+                    "n_order_kernel_contributors",
+                    "mean_native_profile_weight_coverage",
+                    "p10_output_pixel_weight_coverage",
+                    "min_output_pixel_weight_coverage",
+                    "fwhm_km_s",
+                    "status",
+                ) if k != "status"
+            }
+            summary[sample]["status"] = row["status"]
+    profiles = {}
+    with profiles_path.open(newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            sample = int(round(float(row["sample_wavelength_A"])))
+            obj = profiles.setdefault(sample, {"v": [], "p": []})
+            obj["v"].append(float(row["velocity_offset_km_s"]))
+            obj["p"].append(float(row["kernel_density_per_km_s"]))
+    for sample, obj in profiles.items():
+        v = np.asarray(obj["v"], dtype=float)
+        p = np.asarray(obj["p"], dtype=float)
+        order = np.argsort(v)
+        v, p = v[order], p[order]
+        area = float(np.trapz(p, v))
+        if area <= 0 or not math.isfinite(area):
+            raise RuntimeError(f"Invalid LSF kernel area at {sample} A")
+        p = p / area
+        centroid = float(np.trapz(v * p, v))
+        obj["v"] = v - centroid
+        obj["p"] = p
+    return summary, profiles
+
+
+def fine_kernel(sample: int, summary, profiles, model: str, scale: float):
+    if sample not in profiles or sample not in summary:
+        raise KeyError(f"No LSF kernel at sample {sample} A")
+    info = summary[sample]
+    if info["n_order_kernel_contributors"] < 10:
+        raise RuntimeError(f"Insufficient independent LSF contributors at {sample} A")
+    if info["mean_native_profile_weight_coverage"] < 0.90:
+        raise RuntimeError(f"Insufficient LSF weight coverage at {sample} A")
+    if info["p10_output_pixel_weight_coverage"] < 0.90:
+        raise RuntimeError(f"Insufficient pixel-level LSF coverage at {sample} A")
+
+    if model == "empirical":
+        v = profiles[sample]["v"]
+        p = profiles[sample]["p"]
+        kern = np.interp(FINE_V / scale, v, p, left=0.0, right=0.0) / scale
+    elif model == "gaussian":
+        fwhm = info["fwhm_km_s"]
+        sigma = max(fwhm * scale / 2.354820045, 0.1)
+        kern = np.exp(-0.5 * (FINE_V / sigma) ** 2) / (math.sqrt(2 * math.pi) * sigma)
+    else:
+        raise ValueError(model)
+    area = float(np.trapz(kern, FINE_V))
+    return kern / area
+
+
+def convolved_absorption(v_data, tau0, vshift, b_kms, kern):
+    intrinsic = np.exp(-tau0 * np.exp(-((FINE_V - vshift) / b_kms) ** 2))
+    conv = np.convolve(intrinsic, kern, mode="same") * FINE_DV
+    return np.interp(v_data, FINE_V, conv)
+
+
+def make_line_data(wave, flux, error, valid, line):
+    z = float(line["z_literature"])
+    center = float(line["rest_A"]) * (1.0 + z)
+    v = C_KMS * np.log(wave / center)
+    mask = valid & (np.abs(v) <= 28.0)
+    if np.count_nonzero(mask) < 20:
+        raise RuntimeError(f"{line['id']}: only {np.count_nonzero(mask)} valid pixels")
+    nearest = int(round((center - 50.0) / 100.0) * 100 + 50)
+    # Keep the nearest reference centre but confirm it is actually in the
+    # native-pixel forward-model summary. The kernel is local to this band.
+    return {
+        **line,
+        "center_wave_A": center,
+        "sample_wavelength_A": nearest,
+        "v": v[mask],
+        "flux": flux[mask],
+        "error": error[mask],
+        "n_pixels": int(np.count_nonzero(mask)),
+    }
+
+
+def residual_vector(params, line_data, summary, profiles, model):
+    # Shared b and instrumental scale; per-line optical depth, centroid shift,
+    # and local affine continuum. A literature b prior regularizes the
+    # instrumental/intrinsic-width degeneracy.
+    b_kms = float(params[0])
+    scale = float(params[1])
+    out = [(b_kms - B_J3_KMS) / B_J3_ERR_KMS]
+    idx = 2
+    for line in line_data:
+        log_tau, vshift, c0, c1 = params[idx:idx + 4]
+        idx += 4
+        tau0 = math.exp(float(log_tau))
+        kern = fine_kernel(line["sample_wavelength_A"], summary, profiles, model, scale)
+        absorption = convolved_absorption(line["v"], tau0, vshift, b_kms, kern)
+        continuum = c0 + c1 * (line["v"] / 28.0)
+        pred = continuum * absorption
+        out.extend((pred - line["flux"]) / line["error"])
+    return np.asarray(out, dtype=float)
+
+
+def fit_model(line_data, summary, profiles, model):
+    x0 = [B_J3_KMS, 1.0]
+    lower = [2.0, 0.60]
+    upper = [5.0, 1.50]
+    for line in line_data:
+        x0.extend([math.log(0.3), 0.0, 1.0, 0.0])
+        lower.extend([-7.0, -5.0, 0.80, -0.15])
+        upper.extend([4.0, 5.0, 1.20, 0.15])
+    result = least_squares(
+        residual_vector, np.asarray(x0), bounds=(np.asarray(lower), np.asarray(upper)),
+        args=(line_data, summary, profiles, model), max_nfev=3000,
+        loss="linear", x_scale="jac",
+    )
+    residual = residual_vector(result.x, line_data, summary, profiles, model)
+    chi2 = float(np.sum(residual ** 2))
+    ndata = int(sum(line["n_pixels"] for line in line_data))
+    # Count fitted parameters, including the one literature-prior residual.
+    npar = int(len(result.x))
+    dof = max(ndata - npar, 1)
+    return {
+        "success": bool(result.success),
+        "message": str(result.message),
+        "b_km_s": float(result.x[0]),
+        "instrumental_scale": float(result.x[1]),
+        "chi2": chi2,
+        "ndata": ndata,
+        "n_parameters": npar,
+        "dof": dof,
+        "reduced_chi2": chi2 / dof,
+        "bic": chi2 + npar * math.log(max(ndata, 2)),
+        "parameters": result.x.tolist(),
+    }
+
+
+def main():
+    wave, flux, error, valid, hdr = read_spectrum(FITS_PATH)
+    summary, profiles = read_lsf_products(LSF_SUMMARY, LSF_PROFILES)
+    lines = [make_line_data(wave, flux, error, valid, row) for row in H2_LINES]
+
+    # Ensure each literature-clean line is actually tied to a sufficiently
+    # populated, well-covered local forward LSF sample before fitting.
+    for line in lines:
+        sample = line["sample_wavelength_A"]
+        if sample not in summary:
+            raise RuntimeError(f"{line['id']}: missing local LSF sample {sample} A")
+        line["lsf_n_order_contributors"] = int(summary[sample]["n_order_kernel_contributors"])
+        line["lsf_mean_coverage"] = float(summary[sample]["mean_native_profile_weight_coverage"])
+        line["lsf_p10_coverage"] = float(summary[sample]["p10_output_pixel_weight_coverage"])
+
+    empirical = fit_model(lines, summary, profiles, "empirical")
+    gaussian = fit_model(lines, summary, profiles, "gaussian")
+
+    per_line = []
+    p = empirical["parameters"]
+    idx = 2
+    for line in lines:
+        log_tau, vshift, c0, c1 = p[idx:idx + 4]
+        idx += 4
+        lsf = summary[line["sample_wavelength_A"]]
+        per_line.append({
+            "line_id": line["id"],
+            "rest_wavelength_A": line["rest_A"],
+            "literature_redshift": line["z_literature"],
+            "observed_center_A": line["center_wave_A"],
+            "local_lsf_reference_A": line["sample_wavelength_A"],
+            "n_spectrum_pixels": line["n_pixels"],
+            "n_lsf_order_contributors": int(lsf["n_order_kernel_contributors"]),
+            "mean_lsf_weight_coverage": lsf["mean_native_profile_weight_coverage"],
+            "p10_lsf_pixel_coverage": lsf["p10_output_pixel_weight_coverage"],
+            "fwhm_lsf_km_s": summary[line["sample_wavelength_A"]]["fwhm_km_s"],
+            "fitted_optical_depth_central": math.exp(log_tau),
+            "fitted_centroid_offset_km_s": vshift,
+            "fitted_continuum_at_line_center": c0,
+            "fitted_continuum_slope_per_28kms": c1,
+        })
+
+    summary_out = {
+        "status": "complete",
+        "target": "HE 0027-1836 / J003023-181956",
+        "test": "published clean H2 J=3 absorption-line profile consistency check",
+        "literature_reference": "Rahmani et al. 2013, MNRAS 435, 861-878, doi:10.1093/mnras/stt1356",
+        "literature_intrinsic_doppler_b_km_s": B_J3_KMS,
+        "literature_intrinsic_doppler_b_uncertainty_km_s": B_J3_ERR_KMS,
+        "n_clean_lines": len(lines),
+        "fit_empirical_forward_lsf": empirical,
+        "fit_gaussian_same_local_fwhm": gaussian,
+        "delta_bic_empirical_minus_gaussian": empirical["bic"] - gaussian["bic"],
+        "interpretation": (
+            "A negative delta BIC favours the forward-propagated empirical kernel over a Gaussian "
+            "kernel with the same local FWHM; a positive value favours the Gaussian comparator. "
+            "The fitted intrinsic b is regularized by the literature value. Because the literature "
+            "analysis used related UVES observations of the same quasar, this is an external "
+            "consistency check rather than a fully independent instrumental calibration. "
+            "A mismatch may reflect exposure-sample differences, slit illumination, wavelength "
+            "calibration, blends not represented in the CLEAN classification, or LSF-model error."
+        ),
+        "spectrum": {
+            "file": str(FITS_PATH.relative_to(ROOT)),
+            "npix": int(flux.size),
+            "wavelength_start_A": float(wave[0]),
+            "wavelength_end_A": float(wave[-1]),
+            "dispersion_header": float(hdr.get("UP_DISP", float("nan"))),
+            "valid_pixels": int(np.count_nonzero(valid)),
+        },
+        "per_line": per_line,
+    }
+    (OUT / "h2_lsf_validation_summary.json").write_text(
+        json.dumps(summary_out, indent=2, allow_nan=False), encoding="utf-8"
+    )
+    with (OUT / "h2_clean_line_fits.csv").open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(per_line[0].keys()))
+        writer.writeheader()
+        writer.writerows(per_line)
+    readme = """# H2 line cross-check of the UVES coadd LSF
+
+This validation uses six J=3 H2 transitions described as CLEAN by Rahmani et al.
+(2013), MNRAS 435, 861-878. Their published single-component analysis reports
+b(J=3)=3.34 +/- 0.14 km/s. Each line is fitted with its own optical depth,
+centroid and local continuum, while sharing the intrinsic b and an instrumental
+scale factor. The two instrumental models are (1) the native-pixel forward-
+propagated empirical LSF and (2) a Gaussian with the same local FWHM.
+
+This is a literature-informed external consistency check, not a fully
+independent instrument calibration. The paper analysed related UVES exposures
+of the same target, and its fitted b parameter was derived under an assumed
+instrumental profile. The result must therefore be interpreted alongside the
+known slit-illumination and exposure-sample differences.
+
+See h2_lsf_validation_summary.json and h2_clean_line_fits.csv.
+"""
+    (OUT / "README.md").write_text(readme, encoding="utf-8")
+    print(json.dumps({
+        "status": summary_out["status"],
+        "empirical_reduced_chi2": empirical["reduced_chi2"],
+        "gaussian_reduced_chi2": gaussian["reduced_chi2"],
+        "delta_bic_empirical_minus_gaussian": summary_out["delta_bic_empirical_minus_gaussian"],
+        "fitted_b_km_s": empirical["b_km_s"],
+        "instrumental_scale": empirical["instrumental_scale"],
+        "lines": per_line,
+    }, indent=2), flush=True)
+
+
+if __name__ == "__main__":
+    main()
