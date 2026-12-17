@@ -74,14 +74,18 @@ def dp_datetime(value: str) -> datetime | None:
 
 
 def parse_upl(path: Path) -> dict[str, str]:
+    """Parse general UVES_popler UPL settings before the numbered input list."""
     values: dict[str, str] = {}
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        if line.startswith("Number_of_spectra"):
-            values["Number_of_spectra"] = line.split("=", 1)[1].strip()
-        elif re.match(r"^[A-Za-z][A-Za-z0-9_]*\s*=", line):
-            key, value = line.split("=", 1)
-            values[key.strip()] = value.strip()
-        if line.startswith("001_PATH"):
+        stripped = line.strip()
+        if stripped.startswith("UVES_popler"):
+            match = re.search(r"UVES_popler\s*:\s*Version\s*([0-9.]+)", stripped)
+            if match:
+                values["Version"] = match.group(1)
+        match = re.match(r"^([A-Za-z][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$", stripped)
+        if match:
+            values[match.group(1)] = match.group(2)
+        if stripped.startswith("001_PATH"):
             break
     return values
 
@@ -262,7 +266,10 @@ def main() -> int:
         return output
 
     upl_values = parse_upl(upl)
-    wave = np.asarray([r["Wavelength"] for r in combined_rows if r["Wavelength"] is not None], dtype=float)
+    wave = np.asarray([
+        r["Wavelength"] for r in combined_rows
+        if r["Wavelength"] is not None and r["Wavelength"] > 0
+    ], dtype=float)
     nom = np.asarray([r["NomResolPower"] or 0 for r in combined_rows], dtype=float)
     arc = np.asarray([r["ArcResolPower"] or 0 for r in combined_rows], dtype=float)
     line_crosschecks_target = [
@@ -351,9 +358,9 @@ def main() -> int:
             "The UVES_popler UPL confirms the input spectra and coaddition/clipping settings but does not itself expose the per-input, per-wavelength coadd kernel weights required to reconstruct the exact mixture LSF from these summary tables.",
         ],
         "reproduction_sources": {
-            "uv es_popler_cspec_stats": "https://github.com/MTMurphy77/UVES_popler/blob/master/UVES_cspec_stats.c",
-            "uv es_popler_fits_writer": "https://github.com/MTMurphy77/UVES_popler/blob/master/UVES_wFITSfile.c",
-            "uv es_popler_constants": "https://github.com/MTMurphy77/UVES_popler/blob/master/UVES_popler.h",
+            "uves_popler_cspec_stats": "https://github.com/MTMurphy77/UVES_popler/blob/master/UVES_cspec_stats.c",
+            "uves_popler_fits_writer": "https://github.com/MTMurphy77/UVES_popler/blob/master/UVES_wFITSfile.c",
+            "uves_popler_constants": "https://github.com/MTMurphy77/UVES_popler/blob/master/UVES_popler.h",
         },
         "outputs": {
             "coadd_combined_spec_info_csv": str(combined_csv.relative_to(ROOT)),
