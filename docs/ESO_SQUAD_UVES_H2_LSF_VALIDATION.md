@@ -33,63 +33,12 @@ The full six-line fit contains 259 valid spectral pixels and 26 fitted parameter
 
 | Quantity | Empirical forward LSF | Same-FWHM Gaussian |
 |---|---:|---:|
-| Intrinsic (b) (km/s) | 3.377 | 3.411 |
-| Instrumental scale factor | 0.878 | 0.865 |
-| Reduced \(\chi^2\) | 1.7260 | 1.7265 |
-| BIC | 546.632 | 546.762 |
-
-The difference is (\Delta\mathrm{BIC}=\mathrm{BIC}_{empirical}-\mathrm{BIC}_{Gaussian}=-0.131). This is negligible: the fit does **not** distinguish the empirical kernel from a Gaussian with the same local FWHM. Both fitted intrinsic widths lie close to the literature value, but the literature prior is part of the fit.
-
-Both models prefer an instrumental scale factor below one (0.878 for the empirical profile and 0.865 for the Gaussian comparator). This is not a measured correction to UVES resolution. It may reflect ThAr-lamp versus science-object slit illumination, the different exposure selection, residual wavelength-calibration shifts, the single-component approximation, or other model limitations.
-
-Both reduced \(\chi^2\) values are about 1.73, indicating residual tension with the quoted pixel uncertainties under this simple model. The result is therefore a useful consistency check, not a high-quality absolute validation.
-
-## Leave-one-line-out influence test
-
-| Omitted transition | \(\Delta\mathrm{BIC}\), empirical − Gaussian |
-|---|---:|
-| L10P3 | +0.12 |
-| W0Q3 | +0.76 |
-| L5R3 | −1.24 |
-| L4P3 | −3.25 |
-| L2P3 | +1.28 |
-| L1P3 | +2.10 |
-
-The corrected range is **−3.15 to +2.42**, and the sign changes depending on which transition is removed. The small full-sample difference is therefore not a robust preference for either profile shape.
-
-## Local kernel coverage and resolution
-
-All six line centres now lie within 7.5 Å of their associated fine-grid reference centre. Each local kernel has at least 10 distinct input/order contributors, mean profile-weight coverage above 99.5%, and 10th-percentile output-pixel coverage of 1.0.
-
-| Transition | Observed centre (Å) | LSF reference (Å) | Order kernels | Local LSF FWHM (km/s) |
-|---|---:|---:|---:|---:|
-| L10P3 | 3360.243 | 3362.5 | 10 | 6.136 |
-| W0Q3 | 3444.984 | 3437.5 | 25 | 6.012 |
-| L5R3 | 3541.866 | 3537.5 | 24 | 6.091 |
-| L4P3 | 3593.959 | 3587.5 | 24 | 6.298 |
-| L2P3 | 3689.519 | 3687.5 | 45 | 5.916 |
-| L1P3 | 3741.310 | 3737.5 | 25 | 6.086 |
-
-The finer local sampling removes the earlier 100 Å-grid mismatch (for example, L4P3 previously used the 3550 Å reference for a line centre near 3594 Å). It does not remove the other physical and data-model limitations.
-
-## Coarse-grid sensitivity comparison
-
-The initial 100 Å-grid fit produced (\Delta\mathrm{BIC}=-2.58), with leave-one-line-out values from −7.45 to +3.38. That small apparent preference disappears when the H\(_2\) interval is sampled at 25 Å: (\Delta\mathrm{BIC}=-0.13), with leave-one-line-out values from −3.25 to +2.10. This demonstrates that the earlier modest preference was sensitive to local wavelength sampling and line selection; it should not be interpreted as evidence for a measurable non-Gaussian advantage.
-
-## Alternative intrinsic-width prior: Noterdaeme et al. (2007)
-
-An earlier analysis of the same absorber reports a different J=3 Doppler width. Noterdaeme et al. (2007, A&A 474, 393–407, [doi:10.1051/0004-6361:20078021](https://doi.org/10.1051/0004-6361:20078021), Table 5) give (b(J=3)=3.77\pm0.07) km/s. Their Section 2 says HE 0027−1836 was observed in 2004 under programmes 073.A-0071 and 074.A-0201, with additional archive data from 072.A-0442. By contrast, the Rahmani et al. (2013) analysis reports 19 exposures from 2010–2012. SQUAD DR1 includes archived UVES exposures observed before 17 November 2016, so some overlap with the older Noterdaeme observations is possible. The exact UPL-to-programme / DP.ID cross-match has not been completed; therefore the 2007 width is used here only as an **alternative-prior sensitivity test**, not as an independent validation dataset.
-
-The same six line windows, 25 Å LSF references, nuisance parameters and empirical-vs-Gaussian comparison were refitted using the 2007 prior (b=3.77\pm0.07) km/s:
-
-| Quantity | Empirical forward LSF | Same-FWHM Gaussian |
-|---|---:|---:|
-| Intrinsic (b) (km/s) | 3.792 | 3.803 |
+| Intrinsic b (km/s) | 3.792 | 3.803 |
 | Instrumental scale factor | 0.720 | 0.717 |
-| Reduced \(\chi^2\) | 1.715 | 1.709 |
-| BIC | 544.112 | 542.682 |
+| Spectral reduced chi-square (prior excluded) | 1.71474 | 1.70808 |
+| Spectral BIC (prior excluded) | 544.011 | 542.460 |
 
-Here (\Delta\mathrm{BIC}_{empirical-Gaussian}=+1.43), a small, non-decisive shift toward the Gaussian comparator. The alternative-prior leave-one-line-out ΔBIC range is **−1.48 to +3.30**, and changes sign. The empirical and Gaussian profiles therefore remain indistinguishable for practical purposes.
+Here corrected spectral-only ΔBIC(empirical−Gaussian) = **+1.551**, a small, non-decisive shift toward the Gaussian comparator. The alternative-prior leave-one-line-out ΔBIC range is **−1.40 to +3.43**, and changes sign. The empirical and Gaussian profiles therefore remain indistinguishable for practical purposes.
 
 The intrinsic-width prior has a much larger effect on the fitted instrumental scale than on the relative model comparison. Under the 2013 prior the empirical/Gaussian scales are 0.878/0.865; under the 2007 prior they become 0.720/0.717. This exposes a strong intrinsic-width–instrumental-width degeneracy. Neither prior supports a meaningful preference for the empirical kernel, and a sub-unity scale should not be treated as a measured correction to the UVES LSF.
 
