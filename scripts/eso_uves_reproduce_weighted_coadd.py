@@ -41,6 +41,8 @@ WAVE_BIN_A = 100.0
 FINE_REFERENCE_STEP_A = 25.0
 FINE_REFERENCE_MIN_A = 3300.0
 FINE_REFERENCE_MAX_A = 3800.0
+# The finer grid is used only where the six clean H2 J=3 lines are located;
+# outside this interval the original 100-A grid and output volume are retained.
 
 EXPORT_HELPER = r'''
 /* Export the final accepted source-order weights for every output coadd pixel.
