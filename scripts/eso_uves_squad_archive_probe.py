@@ -36,6 +36,8 @@ SOURCES = {
     "squad_reduction_j000149_tar": "https://dataportal.eso.org/dataPortal/file/ADP.2019-03-12T05:26:43.819",
     "squad_reduction_j003023_tar": "https://dataportal.eso.org/dataPortal/file/ADP.2019-03-12T05:26:43.870",
     "squad_reduction_j010516_tar": "https://dataportal.eso.org/dataPortal/file/ADP.2019-03-12T05:26:43.957",
+    # Final coadded spectrum plus its UVES_popler UPL input/recipe file.
+    "squad_final_spectrum_j003023_tar": "https://dataportal.eso.org/dataPortal/file/ADP.2019-03-12T05:26:43.869",
     # Exact red-lower and red-upper 2-D products for the J003023 target exposure.
     "idp_red_lower_2d": "https://dataportal.eso.org/dataPortal/file/ADP.2021-10-11T15:28:14.045",
     "idp_red_upper_2d": "https://dataportal.eso.org/dataPortal/file/ADP.2021-10-11T15:28:14.046",
@@ -179,11 +181,14 @@ def main():
         ("J003023-181956", DOWNLOADS / "squad_reduction_j003023_tar.tar.gz"),
         ("J010516-184642", DOWNLOADS / "squad_reduction_j010516_tar.tar.gz"),
     ]
+    final_spectrum_archives = [
+        ("J003023-181956-final-spectrum", DOWNLOADS / "squad_final_spectrum_j003023_tar.tar.gz"),
+    ]
     manifests = {}
     extracted = []
     # Each ASSON2 archive contains the original CPL products and raw-input
     # metadata for one SQUAD quasar. Keep each target in its own extraction root.
-    for target_name, archive_path in reduction_archives:
+    for target_name, archive_path in reduction_archives + final_spectrum_archives:
         key = target_name
         with tarfile.open(archive_path, "r:gz") as archive:
             members = archive.getmembers()
@@ -250,6 +255,7 @@ def main():
             or "LINE_TABLE" in cats
             or ({"WAVEC", "XWIDTH", "PIXEL"} <= cols)
             or any(token in path.lower() for token in ("wpol", "weights_", "fxb_"))
+            or ("J003023-181956-final-spectrum" in path and path.lower().endswith(".fits"))
         ):
             candidate_paths.add(path)
     compact = OUT / "selected_products"
@@ -301,6 +307,11 @@ def main():
         "idp_2d_parent_product": "ADP.2021-10-11T15:28:14.044",
         "idp_red_lower_file": "ADP.2021-10-11T15:28:14.045",
         "idp_red_upper_file": "ADP.2021-10-11T15:28:14.046",
+        "squad_final_spectrum_ancillary": {
+            "target": "J003023-181956",
+            "archive_id": "ADP.2019-03-12T05:26:43.869",
+            "purpose": "Inspect the final coadded FITS spectrum and the UPL file used by UVES_popler to build the coadd.",
+        },
         "downloads": downloads,
         "archive_summaries": manifests,
         "extracted_file_count": len(extracted),
@@ -318,6 +329,7 @@ def main():
         "scientific_limits": [
             "An archived ThAr LINE_TABLE is a calibration-line diagnostic, not automatically the effective coadded SQUAD LSF.",
             "A product's exact category, raw parent, arm, chip, binning, slit and reduction settings must remain attached to every line-width sample.",
+            "The final-spectrum UPL records the UVES_popler inputs and coaddition settings; its contents must be interpreted alongside the per-exposure WFXB and LINE_TABLE products.",
             "UVES_popler's per-exposure resolution model combines ThAr line widths, slit projection and seeing; the combined SQUAD response still requires validation against actual contributing exposures and coaddition.",
         ],
     }
