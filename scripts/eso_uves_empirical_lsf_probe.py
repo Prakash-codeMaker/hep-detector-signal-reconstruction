@@ -128,16 +128,35 @@ def main():
                             x = int(round(line["x"]))
                             o = line["order"]
                             options = []
-                            for axis_name, order_val in (("order", o), ("order-1", o - 1 if o is not None else None),
-                                                         ("absorder", line["absorder"]), ("y", line["y"])):
+                            for axis_name, order_val in (
+                                ("order", o),
+                                ("order-1", o - 1 if o is not None else None),
+                                ("absorder", line["absorder"]),
+                                ("y-zero-based", line["y"]),
+                                ("y-one-based", line["y"] - 1 if line["y"] is not None else None),
+                            ):
                                 if order_val is None: continue
                                 ri = int(round(order_val))
                                 if 0 <= ri < nr and 0 <= x < nc:
-                                    vec = img[ri, max(0,x-5):min(nc,x+6)]
-                                    options.append({"row_mapping":axis_name,"row":ri,"x":x,
-                                                    "profile": [safe_float(v) for v in vec],
-                                                    "peak": safe_float(np.nanmax(vec)) if vec.size else None,
-                                                    "line_center_value": safe_float(img[ri,x])})
+                                    lo, hi = max(0, x - 8), min(nc, x + 9)
+                                    vec = img[ri, lo:hi]
+                                    vals = np.asarray(vec, dtype=float)
+                                    edge = np.concatenate((vals[:3], vals[-3:])) if vals.size >= 6 else vals
+                                    background = float(np.nanmedian(edge)) if vals.size else 0.0
+                                    signal = np.clip(vals - background, 0.0, None)
+                                    peak = float(np.nanmax(signal)) if signal.size else 0.0
+                                    half = peak / 2.0
+                                    above = np.flatnonzero(signal >= half) if peak > 0 else np.asarray([], dtype=int)
+                                    fwhm_pix = float(above[-1] - above[0] + 1) if above.size else None
+                                    options.append({
+                                        "row_mapping": axis_name, "row": ri, "x": x,
+                                        "x_window_start": lo, "profile": [safe_float(v) for v in vals],
+                                        "background_edge_median": safe_float(background),
+                                        "background_subtracted_peak": safe_float(peak),
+                                        "background_subtracted_sum": safe_float(np.sum(signal)),
+                                        "sampled_fwhm_pixels_integer": fwhm_pix,
+                                        "line_center_value": safe_float(img[ri,x]),
+                                    })
                             samples.append({
                                 "upl_index": idx, "wpol": wpol.name, "thar": thar.name,
                                 "chip_suffix": chip, "wpol_line_hdu": line_hdu_index,
