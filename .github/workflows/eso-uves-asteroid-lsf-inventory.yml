@@ -1,0 +1,26 @@
+name: ESO UVES asteroid LSF validation archive inventory
+on:
+  workflow_dispatch:
+  push:
+    branches: [eso-project-f-uves-lsf]
+    paths:
+      - scripts/eso_uves_asteroid_archive_inventory.py
+      - .github/workflows/eso-uves-asteroid-lsf-inventory.yml
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Query ESO TAP archive metadata
+        run: python scripts/eso_uves_asteroid_archive_inventory.py
+      - name: Upload archive inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: eso-uves-asteroid-archive-inventory
+          path: asteroid_lsf_validation/
+          if-no-files-found: error
+          retention-days: 30
