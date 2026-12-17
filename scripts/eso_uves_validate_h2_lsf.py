@@ -215,22 +215,30 @@ def fit_model(line_data, summary, profiles, model,
     )
     residual = residual_vector(result.x, line_data, summary, profiles, model,
                                b_prior_kms, b_prior_err_kms)
-    chi2 = float(np.sum(residual ** 2))
+    # The optimizer includes the literature prior as a regularization term,
+    # but the prior is not an observed spectral pixel. Exclude it from the
+    # data chi-square and BIC so the model comparison is based on the spectrum.
+    objective_chi2 = float(np.sum(residual ** 2))
+    prior_chi2 = float(((float(result.x[0]) - b_prior_kms) / b_prior_err_kms) ** 2)
+    spectral_chi2 = max(objective_chi2 - prior_chi2, 0.0)
     ndata = int(sum(line["n_pixels"] for line in line_data))
-    # Count fitted parameters, including the one literature-prior residual.
     npar = int(len(result.x))
     dof = max(ndata - npar, 1)
+    spectral_bic = spectral_chi2 + npar * math.log(max(ndata, 2))
     return {
         "success": bool(result.success),
         "message": str(result.message),
         "b_km_s": float(result.x[0]),
         "instrumental_scale": float(result.x[1]),
-        "chi2": chi2,
+        "chi2": spectral_chi2,
+        "spectral_chi2": spectral_chi2,
+        "prior_chi2_not_counted_as_data": prior_chi2,
+        "total_objective_chi2_including_prior": objective_chi2,
         "ndata": ndata,
         "n_parameters": npar,
         "dof": dof,
-        "reduced_chi2": chi2 / dof,
-        "bic": chi2 + npar * math.log(max(ndata, 2)),
+        "reduced_chi2": spectral_chi2 / dof,
+        "bic": spectral_bic,
         "parameters": result.x.tolist(),
     }
 
@@ -360,6 +368,11 @@ def main():
             min(x["delta_bic_empirical_minus_gaussian"] for x in leave_one_out),
             max(x["delta_bic_empirical_minus_gaussian"] for x in leave_one_out),
         ],
+        "model_comparison_statistic": (
+            "BIC is calculated from the spectral-pixel chi-square only. The literature prior is used "
+            "to regularize the fit but is excluded from the spectral chi-square, reduced chi-square "
+            "and BIC because it is not an observed spectral pixel."
+        ),
         "interpretation": (
             "The primary 2013 prior is Rahmani et al. (2013). A separate sensitivity fit also uses "
             "the 2007 published b(J=3)=3.77+/-0.07 km/s from earlier UVES observations of the "
@@ -403,11 +416,12 @@ b and an instrumental scale factor. The two instrumental models are (1) the
 native-pixel forward-propagated empirical LSF and (2) a Gaussian with the same
 local FWHM.
 
-This is a literature-informed external consistency check, not a fully
-independent instrument calibration. The paper analysed related UVES exposures
-of the same target, and its fitted b parameter was derived under an assumed
-instrumental profile. The result must therefore be interpreted alongside the
-known slit-illumination and exposure-sample differences.
+This is a literature-informed consistency check, not a fully
+independent instrument calibration. Both literature widths are used as
+regularization priors, not additional observed pixels. The reported spectral
+chi-square and BIC exclude the prior residual. The older 2004 observations
+may overlap the SQUAD DR1 coadd exposure set, so an exact archive-ID match is
+required before treating the two priors as independent data constraints.
 
 See h2_lsf_validation_summary.json and h2_clean_line_fits.csv.
 """
