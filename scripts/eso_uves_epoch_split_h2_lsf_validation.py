@@ -243,6 +243,7 @@ def build_epoch_products(
     flux_map: dict[str, dict[str, str]],
     kernels: dict[tuple[str, str, int, int], dict[str, np.ndarray]],
     wave: np.ndarray,
+    continuum: np.ndarray,
 ) -> dict[str, Any]:
     sample_lines = requested_samples()
     sample_set = set(sample_lines)
@@ -311,6 +312,19 @@ def build_epoch_products(
     split_valid = weight_sum > 0
     split_flux[split_valid] = flux_sum[split_valid] / weight_sum[split_valid]
     split_error[split_valid] = np.sqrt(1.0 / weight_sum[split_valid])
+    # UVES_popler's FITS primary array stores normalized flux/error, whereas
+    # the per-order rdfl/rder exporter records pre-continuum-combination values.
+    # Normalize both epoch subsets using the released coadd continuum array
+    # (primary-array row 4 / zero-based index 3) before fitting absorption lines.
+    continuum = np.asarray(continuum, dtype=float)
+    if continuum.shape != split_flux.shape:
+        raise RuntimeError("Continuum array shape does not match the coadd pixel grid")
+    norm_valid = split_valid & np.isfinite(continuum) & (continuum > 0)
+    split_valid &= norm_valid
+    split_flux[split_valid] /= continuum[split_valid]
+    split_error[split_valid] /= continuum[split_valid]
+    split_flux[~split_valid] = np.nan
+    split_error[~split_valid] = np.nan
 
     # Accumulate native-pixel overlap x inverse-variance response per
     # (sample, output pixel, input flux, order) contributor.
@@ -632,11 +646,15 @@ def main() -> None:
     wave, original_flux, original_error, original_valid, header = h2.read_spectrum(FITS_PATH)
     h2_wave = wave
     del original_flux, original_error, original_valid
+    with fits.open(FITS_PATH, memmap=False) as hdul:
+        # UVES_wFITSfile writes normalized flux, normalized error, normalized
+        # expected fluctuation, continuum, status, ... in rows 1-9.
+        continuum = np.asarray(hdul[0].data[3], dtype=float)
 
     group_products = {}
     fits = {}
     for cohort in COHORTS:
-        products = build_epoch_products(cohort, flux_map, kernels, wave)
+        products = build_epoch_products(cohort, flux_map, kernels, wave, continuum)
         fit = fit_cross_epoch_h2(cohort, products)
         # Do not serialize large per-pixel arrays.
         products_serializable = {k: v for k, v in products.items()
