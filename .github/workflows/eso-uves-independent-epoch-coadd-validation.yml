@@ -64,7 +64,7 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
-  # Independent asteroid science-LSF cross-check with regularized held-out empirical-kernel validation.
+  # Independent asteroid science-LSF cross-check with telluric-corrected solar reference and regularized kernel CV.
   asteroid-archive-inventory:
     if: contains(github.event.head_commit.message, '[run-uves-asteroid-archive-inventory]')
     runs-on: ubuntu-latest
