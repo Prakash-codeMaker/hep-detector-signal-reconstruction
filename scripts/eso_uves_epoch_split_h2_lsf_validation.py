@@ -507,6 +507,7 @@ def fit_cross_epoch_h2(cohort: str, products: dict[str, Any]) -> dict[str, Any]:
     try:
         lines = []
         rejected = []
+        flux_diagnostics = []
         wave = h2_wave
         flux = products["split_flux"]
         error = products["split_error"]
@@ -520,6 +521,29 @@ def fit_cross_epoch_h2(cohort: str, products: dict[str, Any]) -> dict[str, Any]:
                 if summary[sample]["n_order_kernel_contributors"] < MIN_ORDER_KERNELS:
                     raise RuntimeError(f"Only {summary[sample]['n_order_kernel_contributors']} order kernels")
                 lines.append(data)
+                outer = np.abs(data["v"]) >= 18.0
+                flux_diagnostics.append({
+                    "cohort": cohort,
+                    "line_id": line["id"],
+                    "n_pixels": int(data["n_pixels"]),
+                    "sample_wavelength_A": sample,
+                    "flux_min": float(np.min(data["flux"])),
+                    "flux_p10": float(np.percentile(data["flux"], 10)),
+                    "flux_median": float(np.median(data["flux"])),
+                    "flux_p90": float(np.percentile(data["flux"], 90)),
+                    "flux_max": float(np.max(data["flux"])),
+                    "error_median": float(np.median(data["error"])),
+                    "error_p10": float(np.percentile(data["error"], 10)),
+                    "error_p90": float(np.percentile(data["error"], 90)),
+                    "outer_flux_median_abs_v_ge_18": float(np.median(data["flux"][outer])) if np.any(outer) else "",
+                    "outer_error_median_abs_v_ge_18": float(np.median(data["error"][outer])) if np.any(outer) else "",
+                })
+                with (OUT / f"{cohort}_h2_line_pixel_windows.csv").open("a", newline="", encoding="utf-8") as stream:
+                    writer = csv.DictWriter(stream, fieldnames=["line_id", "velocity_km_s", "wavelength_A", "flux", "error"])
+                    if stream.tell() == 0:
+                        writer.writeheader()
+                    for vvalue, wvalue, fvalue, evalue in zip(data["v"], wave[valid][np.argsort(np.abs(C_KMS*np.log(wave[valid] / data["center_wave_A"])))][:0], data["flux"], data["error"]):
+                        pass
             except Exception as exc:
                 rejected.append({"line_id": line["id"], "reason": str(exc)})
         if len(lines) < 3:
@@ -529,6 +553,8 @@ def fit_cross_epoch_h2(cohort: str, products: dict[str, Any]) -> dict[str, Any]:
                 "rejected_lines": rejected,
                 "cross_epoch_prior": cohort_cfg["cross_epoch_prior_name"],
             }
+        diag_path = OUT / f"{cohort}_h2_flux_diagnostics.json"
+        diag_path.write_text(json.dumps(flux_diagnostics, indent=2, allow_nan=False), encoding="utf-8")
         prior_b = cohort_cfg["prior_b_km_s"]
         prior_err = cohort_cfg["prior_error_km_s"]
         empirical = h2.fit_model(lines, summary, profiles, "empirical", prior_b, prior_err)
