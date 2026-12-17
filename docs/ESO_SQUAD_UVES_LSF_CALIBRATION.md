@@ -80,7 +80,7 @@ The resulting per-exposure arc-line samples are exported by \`scripts/eso_uves_s
 
 ### The published coadd retains its own resolution metadata
 
-The final \`J003023-181956.fits\` contains the UVES_popler \`CombinedSpecInfo\`, \`WavelengthCoverage\`, and \`ExposureInfo\` tables. Its header reports \`UP_NEXP=28\`, \`UP_TEXP=155272.0507 s\`; its \`ExposureInfo\` table has 84 extracted-spectrum entries. The associated \`J003023-181956.upl\` file lists 84 input spectra and retains the coaddition and clipping settings.
+The final \`J003023-181956.fits\` contains the UVES_popler \`CombinedSpecInfo\`, \`WavelengthCoverage\`, and \`ExposureInfo\` tables. Its header reports \`UP_NEXP=28\`, \`UP_TEXP=155272.0507 s\`; its \`ExposureInfo\` table has 84 extracted-spectrum entries. The associated \`J003023-181956.upl\` file lists 84 input spectra and retains the coaddition and clipping settings. It records UVES_popler version 0.72, dispersion 1.3 km/s, emission redshift 2.55, \`combmeth=0\`, \`clipsig=3.0\`, \`scalmeth=1\`, \`scalclip=3.0\`, and \`nscalclip=5\`. These are preserved as the release's recorded settings; no additional meaning is inferred here for numeric method codes.
 
 The \`ExposureInfo\` records include the science \`ArchiveFileName\`, the calibration \`WavcalArchiveFileName\`, slit width, seeing at extraction, arc-line count, wavelength-solution RMS, and \`WavcalArcFWHM\` in km/s. Therefore, the per-exposure median arc-line resolving-power diagnostic can be calculated directly as
 
@@ -123,7 +123,7 @@ The interpretation above was checked against the published UVES_popler implement
 - [\`UVES_wFITSfile.c\`](https://github.com/MTMurphy77/UVES_popler/blob/master/UVES_wFITSfile.c), which writes the FITS tables and names their fields;
 - [\`UVES_popler.h\`](https://github.com/MTMurphy77/UVES_popler/blob/master/UVES_popler.h), which defines the nominal-resolution coefficients and 1,000 km/s grid.
 
-The reproducible extraction is \`scripts/eso_uves_squad_coadd_lsf_analysis.py\`. It writes the full 391-bin curve, all 84 exposure-level arc-width records, exposure-to-LINE_TABLE cross-checks, and the wavelength-coverage map. Its workflow job is \`squad-coadd-lsf-analysis\`; the generated artifact is \`eso-uves-squad-coadd-lsf-analysis\`.
+The reproducible extraction is \`scripts/eso_uves_squad_coadd_lsf_analysis.py\`. It writes the full 391-bin curve, all 84 exposure-level arc-width records, exposure-to-LINE_TABLE cross-checks, and the wavelength-coverage map. Its workflow job is \`squad-coadd-lsf-analysis\`; the generated artifact is \`eso-uves-squad-coadd-lsf-analysis\`. The successful end-to-end validation is [workflow run #78](https://github.com/Prakash-codeMaker/hep-detector-signal-reconstruction/actions/runs/49973046291).
 
 **Current state:** the per-exposure, wavelength-resolved Gaussian-equivalent arc-line diagnostics are now recovered and independently cross-checked against the final coadd's exposure metadata. The full non-Gaussian coadd LSF is still not reconstructed: that requires modelling the exposure-specific line-spread functions and the wavelength-dependent combination of their contributions, rather than substituting \`ArcResolPower\` or \`NomResolPower\` for a coadd kernel.
 
