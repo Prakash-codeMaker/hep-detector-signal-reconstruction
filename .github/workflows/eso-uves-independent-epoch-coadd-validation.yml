@@ -1,0 +1,64 @@
+name: ESO UVES independently re-reduced epoch LSF validation
+
+on:
+  push:
+    branches:
+      - eso-project-f-uves-lsf
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  independent-epoch-coadds:
+    if: contains(github.event.head_commit.message, '[run-uves-independent-epoch-coadd-validation]')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install UVES_popler and FITS build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gfortran libcfitsio-dev pgplot5 libx11-dev
+      - name: Install FITS and optimization stack
+        run: python -m pip install --no-cache-dir "numpy<2" astropy scipy
+      - name: Download original SQUAD DR1 archive inputs
+        uses: actions/download-artifact@v4
+        with:
+          name: eso-uves-squad-archive-probe
+          run-id: 49973817618
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: archive
+      - name: Download per-input and order-resolved empirical ThAr kernels
+        uses: actions/download-artifact@v4
+        with:
+          name: eso-uves-empirical-thar-velocity-kernels
+          run-id: 49999963962
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: empirical-kernels
+      - name: Check out pinned UVES_popler v1.00
+        run: git clone --depth 1 --branch v1.00 https://github.com/MTMurphy77/UVES_popler.git UVES_popler
+      - name: Independently re-reduce both disjoint epoch groups and validate H2 profiles
+        run: python scripts/eso_uves_independent_epoch_coadd_validation.py
+      - name: Upload independent subset coadds, pixel LSFs, and validation summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eso-uves-independent-epoch-coadd-lsf-validation
+          path: |
+            independent_epoch_coadd_validation/independent_epoch_coadd_lsf_validation_summary.json
+            independent_epoch_coadd_validation/uvpopler_make.log
+            independent_epoch_coadd_validation/archive_2003_2004/epoch-reproduction.upl
+            independent_epoch_coadd_validation/archive_2003_2004/reproduced.fits
+            independent_epoch_coadd_validation/archive_2003_2004/input_manifest.json
+            independent_epoch_coadd_validation/archive_2003_2004/analysis/*.csv
+            independent_epoch_coadd_validation/archive_2003_2004/analysis/*.json
+            independent_epoch_coadd_validation/archive_2003_2004/analysis/*.log
+            independent_epoch_coadd_validation/recent_2010_2012/epoch-reproduction.upl
+            independent_epoch_coadd_validation/recent_2010_2012/reproduced.fits
+            independent_epoch_coadd_validation/recent_2010_2012/input_manifest.json
+            independent_epoch_coadd_validation/recent_2010_2012/analysis/*.csv
+            independent_epoch_coadd_validation/recent_2010_2012/analysis/*.json
+            independent_epoch_coadd_validation/recent_2010_2012/analysis/*.log
+          retention-days: 30
+          if-no-files-found: warn
