@@ -123,14 +123,15 @@ static int UVES_export_coadd_order_weights(spectrum *spec, int nspec,
 '''
 
 def run_checked(command: list[str], cwd: Path, env: dict[str, str] | None = None,
-                log_path: Path | None = None, timeout: int = 3600) -> None:
+                log_path: Path | None = None, timeout: int = 3600,
+                accepted_exit_codes: tuple[int, ...] = (0,)) -> None:
     print("RUN:", " ".join(command), flush=True)
     proc = subprocess.run(command, cwd=cwd, env=env, text=True,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           timeout=timeout)
     if log_path:
         log_path.write_text(proc.stdout, encoding="utf-8", errors="replace")
-    if proc.returncode != 0:
+    if proc.returncode not in accepted_exit_codes:
         tail = "\n".join(proc.stdout.splitlines()[-100:])
         raise RuntimeError(f"Command failed ({proc.returncode}): {' '.join(command)}\n{tail}")
     print("\n".join(proc.stdout.splitlines()[-30:]), flush=True)
@@ -546,8 +547,11 @@ def main() -> None:
     run_log = OUT / "uvpopler_reproduction.log"
     # UVES_popler v1.00 limits the command-line input filename length;
     # invoke the UPL by its short basename from its own working directory.
+    # UVES_popler v1.00's main() returns integer 1 after normal completion.
+    # Accept that legacy convention only; immediately verify all products below.
     run_checked([str(binary), "-save", "2", "-prefix", "reproduced", run_upl.name],
-                RUN, env=env, log_path=run_log, timeout=3600)
+                RUN, env=env, log_path=run_log, timeout=3600,
+                accepted_exit_codes=(0, 1))
     reproduced_fits = RUN / "reproduced.fits"
     reproduced_upl = RUN / "reproduced.upl"
     if not weights_csv.exists():
