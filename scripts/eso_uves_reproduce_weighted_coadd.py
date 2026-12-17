@@ -162,7 +162,6 @@ def patch_upstream_source() -> None:
     replacements = {
         "SHELL": "/bin/bash",
         "CC": "gcc",
-        "FC": "gfortran",
         "CFLAGS": "-O2 -Wall -I./ -I/usr/include",
         "LIBS": "-lm -lcpgplot -lpgplot -lX11 -lcfitsio",
         "TARGET": "$(CURDIR)/UVES_popler",
