@@ -38,6 +38,9 @@ ORIGINAL_FITS_REL = UPL_REL.with_suffix(".fits")
 KERNEL_ROOT = ROOT / "empirical-kernels"
 C_KMS = 299792.458
 WAVE_BIN_A = 100.0
+FINE_REFERENCE_STEP_A = 25.0
+FINE_REFERENCE_MIN_A = 3300.0
+FINE_REFERENCE_MAX_A = 3800.0
 
 EXPORT_HELPER = r'''
 /* Export the final accepted source-order weights for every output coadd pixel.
@@ -198,8 +201,15 @@ def patch_upstream_source() -> None:
            the same vacuum-heliocentric frame used by cspec->wl. */
         if (native_overlap_fp != NULL) {
           double native_wave = spec->or[l].vhwl[k];
-          if (native_wave > 0.0 && isfinite(native_wave)) {
-            double sample_wave = 100.0*floor(native_wave/100.0)+50.0;
+          double output_wave = cspec->wl[j];
+          if (native_wave > 0.0 && isfinite(native_wave) &&
+              output_wave > 0.0 && isfinite(output_wave)) {
+            /* Match the output-pixel grouping exactly. Refine the H2 region
+               to 25-A samples while retaining 100-A samples elsewhere. */
+            double sample_step = (output_wave >= 3300.0 && output_wave < 3800.0)
+                                 ? 25.0 : 100.0;
+            double sample_wave = sample_step*floor(output_wave/sample_step)
+                                 + sample_step/2.0;
             if (sample_wave >= 3000.0 && sample_wave < 10500.0 &&
                 fabs(299792.458*log(native_wave/sample_wave)) <= 50.0) {
               fprintf(native_overlap_fp,
@@ -657,7 +667,15 @@ def build_native_pixel_forward_model(weights_path: Path, overlap_path: Path,
             wave = float(row["wavelength_A"])
             if wave <= 0:
                 continue
-            sample_wave = int(math.floor(wave / WAVE_BIN_A) * WAVE_BIN_A + 50)
+            reference_step = (
+                FINE_REFERENCE_STEP_A
+                if FINE_REFERENCE_MIN_A <= wave < FINE_REFERENCE_MAX_A
+                else WAVE_BIN_A
+            )
+            sample_wave = (
+                math.floor(wave / reference_step) * reference_step
+                + reference_step / 2.0
+            )
             velocity = C_KMS * math.log(wave / sample_wave)
             if abs(velocity) > 50.0:
                 continue
@@ -684,7 +702,7 @@ def build_native_pixel_forward_model(weights_path: Path, overlap_path: Path,
     with overlap_path.open(newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             overlap_rows_seen += 1
-            sample_wave = int(round(float(row["sample_wavelength_A"])))
+            sample_wave = float(row["sample_wavelength_A"])
             p = int(row["coadd_pixel_index"])
             filename = Path(row["flux_file"]).name
             order = int(row["order_index_zero_based"])
@@ -697,7 +715,7 @@ def build_native_pixel_forward_model(weights_path: Path, overlap_path: Path,
             if not (raw_error > 0 and fraction > 0 and raw_wave > 0):
                 continue
             filename_chip = filename.rsplit("_", 1)[-1].split(".", 1)[0].upper()
-            wbin = sample_wave - 50
+            wbin = int(math.floor(sample_wave / WAVE_BIN_A) * WAVE_BIN_A)
             kernel = kernels.get((filename, filename_chip, order, wbin))
             if kernel is None:
                 continue
