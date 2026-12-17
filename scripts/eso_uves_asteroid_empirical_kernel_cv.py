@@ -107,6 +107,15 @@ def gaussian_kernel(fwhm):
     return kernel / np.sum(kernel)
 
 
+def recenter_kernel(kernel):
+    k = np.maximum(np.asarray(kernel, dtype=float), 0.0)
+    k /= np.sum(k)
+    centroid = float(np.sum(KERNEL_V * k))
+    centered = np.interp(KERNEL_V + centroid, KERNEL_V, k, left=0.0, right=0.0)
+    total = float(np.sum(centered))
+    return centered / total if total > 0 else k
+
+
 def kernel_metrics(kernel):
     k = np.maximum(np.asarray(kernel, dtype=float), 0.0)
     k /= np.sum(k)
@@ -239,6 +248,7 @@ def main():
             test = [x for i, x in enumerate(lines) if i % 2 != fold]
             try:
                 kernel = fit_empirical_kernel(train, float(product["median_fwhm_km_s"]))
+                kernel = recenter_kernel(kernel)
                 metrics = kernel_metrics(kernel)
                 if metrics.get("fwhm_km_s") is None:
                     raise RuntimeError("Could not measure empirical kernel FWHM")
