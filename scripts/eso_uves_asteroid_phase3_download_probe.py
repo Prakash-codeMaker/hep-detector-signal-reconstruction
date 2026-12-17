@@ -14,6 +14,7 @@ import hashlib
 import math
 import ssl
 import urllib.request
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -204,48 +205,71 @@ def main() -> None:
     # parse diagnostics; no LSF fit is performed in this probe.
     solar_dir = OUT / "solar_reference"
     solar_dir.mkdir(exist_ok=True)
-    solar_path = solar_dir / "kurucz_fluxspliced_2005.txt"
-    solar_meta = {"url": "https://kurucz.harvard.edu/sun/fluxatlas2005/fluxspliced.2005"}
+    solar_meta = {
+        "kurucz_2005_url": "https://kurucz.harvard.edu/sun/fluxatlas2005/fluxspliced.2005",
+        "kurucz_2005_status": "not_available_at_published_url",
+    }
+    # The historical Harvard URL currently returns 404. Use the public,
+    # versioned DataGouv solar-atlas deposit as a reproducible FTS reference.
+    api_url = (
+        "https://entrepot.recherche.data.gouv.fr/api/datasets/:persistentId/"
+        "versions/:latest/files?persistentId=doi%3A10.57745%2FITRKPW"
+    )
     try:
-        request = urllib.request.Request(
-            solar_meta["url"],
-            headers={"User-Agent": "UVES-asteroid-LSF-validation/1.0"}
+        api_request = urllib.request.Request(
+            api_url, headers={"User-Agent": "UVES-asteroid-LSF-validation/1.0"}
         )
-        try:
-            response_context = None
-            response = urllib.request.urlopen(request, timeout=180)
-        except Exception as verified_error:
-            # Harvard's public host currently presents a hostname-mismatched TLS
-            # certificate. Retry only this public reference file with certificate
-            # verification disabled; record that exception and pin the SHA-256.
-            response_context = ssl._create_unverified_context()
-            response = urllib.request.urlopen(request, timeout=180, context=response_context)
-            solar_meta["tls_verification_fallback"] = repr(verified_error)
-            solar_meta["tls_verification_disabled_for_public_reference"] = True
-        with response:
-            payload = response.read()
-            solar_path.write_bytes(payload)
+        with urllib.request.urlopen(api_request, timeout=180) as response:
+            api_payload = json.loads(response.read().decode("utf-8"))
+        file_rows = api_payload.get("data", api_payload if isinstance(api_payload, list) else [])
+        selected_file = next(
+            (x for x in file_rows if "Atlases-version2.zip" in str(x.get("label", ""))),
+            None,
+        )
+        if selected_file is None:
+            raise RuntimeError(
+                "Version-2 solar atlas ZIP not found in Dataverse file listing: "
+                + json.dumps(file_rows)[:3000]
+            )
+        data_file = selected_file.get("dataFile", {})
+        file_id = data_file.get("id")
+        if not file_id:
+            raise RuntimeError("Dataverse solar atlas file entry has no dataFile.id")
+        archive_path = solar_dir / "Atlases-version2.zip"
+        download_url = f"https://entrepot.recherche.data.gouv.fr/api/access/datafile/{file_id}"
+        download_request = urllib.request.Request(
+            download_url, headers={"User-Agent": "UVES-asteroid-LSF-validation/1.0"}
+        )
+        with urllib.request.urlopen(download_request, timeout=300) as response:
+            archive_bytes = response.read()
+            archive_path.write_bytes(archive_bytes)
             solar_meta.update({
-                "status": "downloaded", "http_status": response.status,
-                "final_url": response.geturl(),
-                "content_type": response.headers.get("Content-Type"),
-                "size_bytes": len(payload),
-                "sha256": hashlib.sha256(payload).hexdigest(),
+                "status": "downloaded_versioned_solar_atlas_archive",
+                "source": "Recherche Data Gouv",
+                "dataset_doi": "10.57745/ITRKPW",
+                "version": "2.0",
+                "file_label": selected_file.get("label"),
+                "dataverse_file_id": file_id,
+                "download_url": response.geturl(),
+                "size_bytes": len(archive_bytes),
+                "sha256": hashlib.sha256(archive_bytes).hexdigest(),
             })
-        lines = solar_path.read_text(encoding="ascii", errors="replace").splitlines()
-        solar_meta["first_nonempty_lines"] = [x for x in lines if x.strip()][:12]
-        try:
-            arr = np.loadtxt(solar_path, comments=("#", "!", ";"), ndmin=2)
-            solar_meta["numeric_parse"] = {
-                "status": "success", "shape": list(arr.shape),
-                "first_row": arr[0].tolist(), "last_row": arr[-1].tolist(),
-                "column_min": np.nanmin(arr, axis=0).tolist(),
-                "column_max": np.nanmax(arr, axis=0).tolist(),
-            }
-        except Exception as exc:
-            solar_meta["numeric_parse"] = {"status": "failed", "error": repr(exc)}
+        with zipfile.ZipFile(archive_path) as archive:
+            members = [x for x in archive.namelist() if not x.endswith("/")]
+            solar_meta["archive_members"] = members
+            extracted = []
+            for member in members:
+                lower = member.lower()
+                if lower.endswith((".fits", ".fit", ".fts")) and any(
+                    token in lower for token in ("kurucz", "delbouille", "wallace", "atlas")
+                ):
+                    basename = Path(member).name.replace(":", "-")
+                    destination = solar_dir / basename
+                    destination.write_bytes(archive.read(member))
+                    extracted.append(str(destination.relative_to(ROOT)))
+            solar_meta["extracted_fits_files"] = extracted
     except Exception as exc:
-        solar_meta.update({"status": "download_error", "error": repr(exc)})
+        solar_meta.update({"status": "solar_atlas_download_error", "error": repr(exc)})
 
     summary = {
         "status": "download_and_fits_inspection_complete" if inspected else "download_attempt_complete_no_inspectable_files",
