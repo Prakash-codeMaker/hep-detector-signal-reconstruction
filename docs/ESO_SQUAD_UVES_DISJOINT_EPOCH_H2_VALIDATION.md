@@ -11,14 +11,14 @@
 
 Both intrinsic-width datasets used in the full-coadd H₂ consistency test overlap the SQUAD coadd. The provenance audit found all 19 Rahmani et al. (2013) exposure timestamps in programme 185.A-0745 and archive DPs from the three programmes cited by Noterdaeme et al. (2007): 072.A-0442, 073.A-0071 and 074.A-0201. The cross-epoch validation therefore separates the 2003–2004 and 2010–2012 exposure groups and uses the opposite epoch's published intrinsic-width estimate as a training constraint.
 
-- **Archive epoch, 2003–2004:** 27 extracted flux inputs, from programmes 072.A-0442 (6), 073.A-0071 (15), and 074.A-0201 (6). The opposite-epoch intrinsic-width constraint is Rahmani et al. (2013), (b(J=3)=3.34pm0.14) km/s.
-- **Recent epoch, 2010–2012:** 57 extracted flux inputs from programme 185.A-0745. The opposite-epoch constraint is Noterdaeme et al. (2007), (b(J=3)=3.77pm0.07) km/s.
+- **Archive epoch, 2003–2004:** 27 extracted flux inputs, from programmes 072.A-0442 (6), 073.A-0071 (15), and 074.A-0201 (6). The opposite-epoch intrinsic-width constraint is Rahmani et al. (2013), b(J=3) = 3.34 ± 0.14 km/s.
+- **Recent epoch, 2010–2012:** 57 extracted flux inputs from programme 185.A-0745. The opposite-epoch constraint is Noterdaeme et al. (2007), b(J=3) = 3.77 ± 0.07 km/s.
 
-The 2003–2004 and 2010–2012 H₂ pixels and the opposite-epoch literature constraints are non-overlapping by programme/time. The spectral BIC excludes the Gaussian-prior penalty because it is not an observed spectrum pixel.
+The 2003–2004 and 2010–2012 H₂ pixels and the opposite-epoch literature constraints are non-overlapping by programme/time in this initial split fit. The spectral BIC excludes the Gaussian-prior penalty because it is not an observed spectrum pixel.
 
-## Important reduction limitation
+## Initial inherited-weight epoch split (historical diagnostic)
 
-This run reconstructs the epoch spectra from per-order redispersed fluxes and accepted inverse-variance contributions exported after the full 84-input coadd. It therefore separates the science-exposure and intrinsic-width information, but it **inherits the original full-coadd per-order scales and large-error/sigma-clipping decisions**. It is not yet an independent UVES_popler reduction of each epoch. That distinction matters for a rigorous LSF validation.
+The first cross-epoch test reconstructed subset spectra from per-order redispersed fluxes and accepted inverse-variance contributions exported after the full 84-input coadd. It separated the science-exposure and intrinsic-width information, but it **inherited the original full-coadd per-order scales and large-error/sigma-clipping decisions**. It was therefore not an independent UVES_popler reduction. Its one-/two-component results below are retained as a historical diagnostic; the stronger independently re-reduced results follow in the next section.
 
 Each epoch's empirical LSF is sampled on its native-pixel forward-propagated grid, and the comparison holds its own reconstructed LSF scale fixed at 1.0. The Gaussian control has the same local FWHM as the empirical profile.
 
@@ -108,13 +108,13 @@ The independent result therefore does **not** demonstrate a reproducible science
 
 ## Interpretation
 
-1. The data split removes direct overlap between the epoch's H₂ pixels and the opposite-epoch published (b) constraint.
-2. It does not remove the inherited full-coadd scale/clipping decisions, because these spectra were reconstructed from the full-run accepted order contributions.
-3. The one-component fit favours the empirical profile, but this result is not robust in the older epoch under leave-one-line-out testing.
-4. The two-component fit removes that apparent advantage in both epochs; the same-FWHM Gaussian is slightly preferred.
-5. Both epoch groups use UVES observations of the same sightline. ThAr lamp illumination may still differ from the science-object slit illumination, and wavelength-dependent velocity shifts or other epoch-specific systematics remain possible.
+1. The first split run removed overlap between the epoch's H₂ pixels and the opposite-epoch literature constraint, but inherited full-coadd scaling and clipping; it should be treated only as a diagnostic.
+2. The follow-up separately re-reduced the 27-input and 57-input UPL subsets from scratch, recalculating order scaling, rejection/clipping, continuum, redispersion and final weights for each epoch.
+3. In those independent reductions, the one-component model comparison is inconsistent between epochs and the older-epoch leave-one-line-out range changes sign.
+4. With two velocity components, the same-FWHM Gaussian is slightly preferred in both independent epoch reductions (ΔBIC +1.786 and +1.226); this does not support a robust empirical non-Gaussian advantage.
+5. Both epoch groups remain UVES observations of the same sightline. ThAr lamp illumination may differ from science-object slit illumination, and wavelength-dependent velocity shifts or other epoch-specific systematics remain possible.
 
-**Conclusion:** this is a useful disjoint-exposure model-sensitivity check, not final independent validation. It does not establish that a non-Gaussian empirical kernel improves the science-spectrum fit over a same-FWHM Gaussian.
+**Conclusion:** the independent subset reductions are a stronger disjoint-exposure validation of the reduction pipeline, but the H₂ science-feature comparison does not establish that a non-Gaussian empirical kernel improves the science-spectrum fit over a same-FWHM Gaussian. External science-feature and slit-illumination validation are still required.
 
 ## Reproduction
 
