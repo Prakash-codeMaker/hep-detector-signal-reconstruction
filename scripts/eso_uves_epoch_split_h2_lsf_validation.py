@@ -412,6 +412,11 @@ def build_epoch_products(
     write_csv(prefix / "native_pixel_lsf_summary.csv", summary_rows)
     if profile_rows:
         write_csv(prefix / "native_pixel_lsf_profiles.csv", profile_rows)
+    else:
+        (prefix / "native_pixel_lsf_profiles.csv").write_text(
+            "sample_wavelength_A,velocity_offset_km_s,kernel_density_per_km_s\\n",
+            encoding="utf-8",
+        )
 
     return {
         "cohort": cohort,
@@ -533,6 +538,7 @@ def fit_cross_epoch_h2(cohort: str, products: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> None:
+    global h2_wave
     OUT.mkdir(parents=True, exist_ok=True)
     if not FITS_PATH.exists() or not WEIGHTS_PATH.exists() or not OVERLAP_PATH.exists():
         raise FileNotFoundError("Required forward-model artifact inputs are missing")
@@ -545,6 +551,7 @@ def main() -> None:
 
     flux_map, provenance_meta = load_flux_programme_map(FITS_PATH)
     wave, original_flux, original_error, original_valid, header = h2.read_spectrum(FITS_PATH)
+    h2_wave = wave
     del original_flux, original_error, original_valid
 
     group_products = {}
@@ -618,14 +625,4 @@ h2_wave = None
 
 
 if __name__ == "__main__":
-    # Set the global used by fit_cross_epoch_h2 after opening the reference
-    # coadd. A wrapper keeps the actual main() body straightforward.
-    _original_main = main
-
-    def _run():
-        global h2_wave
-        wave, _, _, _, _ = h2.read_spectrum(FITS_PATH)
-        h2_wave = wave
-        _original_main()
-
-    _run()
+    main()
