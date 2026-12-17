@@ -483,6 +483,47 @@ def build_epoch_products(
     }
 
 
+def normalize_local_continuum(data: dict[str, Any]) -> dict[str, Any]:
+    """Normalize one split-epoch absorption window using robust blue/red sidebands.
+
+    The exported order-level redispersed fluxes are pre-continuum-normalization
+    and are in counts/flux-density units, unlike the final UVES_popler FITS.
+    Estimate a local linear continuum from |v| >= 18 km/s, divide both flux
+    and error by it, and retain the fit nuisance continuum close to unity.
+    """
+    velocity = np.asarray(data["v"], dtype=float)
+    flux = np.asarray(data["flux"], dtype=float)
+    error = np.asarray(data["error"], dtype=float)
+    blue = velocity <= -18.0
+    red = velocity >= 18.0
+    if np.count_nonzero(blue) < 4 or np.count_nonzero(red) < 4:
+        raise RuntimeError("Insufficient blue/red continuum sideband pixels")
+    blue_level = float(np.median(flux[blue]))
+    red_level = float(np.median(flux[red]))
+    blue_v = float(np.median(velocity[blue]))
+    red_v = float(np.median(velocity[red]))
+    if not (math.isfinite(blue_level) and math.isfinite(red_level)
+            and blue_level > 0 and red_level > 0 and red_v > blue_v):
+        raise RuntimeError("Invalid local continuum sideband estimate")
+    continuum = blue_level + (red_level - blue_level) * (
+        (velocity - blue_v) / (red_v - blue_v)
+    )
+    if not np.all(np.isfinite(continuum)) or np.any(continuum <= 0):
+        raise RuntimeError("Local linear continuum is non-positive or non-finite")
+    normalized = dict(data)
+    normalized["raw_flux"] = flux.tolist()
+    normalized["raw_error"] = error.tolist()
+    normalized["continuum_blue_sideband"] = blue_level
+    normalized["continuum_red_sideband"] = red_level
+    normalized["continuum_slope_fraction_across_window"] = (
+        (red_level - blue_level) / (0.5 * (red_level + blue_level))
+    )
+    normalized["flux"] = flux / continuum
+    normalized["error"] = error / continuum
+    normalized["continuum_normalized"] = True
+    return normalized
+
+
 def fit_cross_epoch_h2(cohort: str, products: dict[str, Any]) -> dict[str, Any]:
     cohort_cfg = COHORTS[cohort]
     summary_path = ROOT / products["lsf_summary_path"]
@@ -531,6 +572,9 @@ def fit_cross_epoch_h2(cohort: str, products: dict[str, Any]) -> dict[str, Any]:
         for line in h2.H2_LINES:
             try:
                 data = h2.make_line_data(wave, flux, error, valid, line)
+                # Epoch subset fluxes are still in raw counts; normalize each
+                # line locally before comparing with the unit-continuum H2 model.
+                data = normalize_local_continuum(data)
                 sample = data["sample_wavelength_A"]
                 if sample not in summary or summary[sample]["status"] != "forward_modelled_native_pixel_coadd_kernel":
                     raise RuntimeError(f"No valid epoch LSF sample at {sample} A")
@@ -551,6 +595,10 @@ def fit_cross_epoch_h2(cohort: str, products: dict[str, Any]) -> dict[str, Any]:
                     "error_median": float(np.median(data["error"])),
                     "error_p10": float(np.percentile(data["error"], 10)),
                     "error_p90": float(np.percentile(data["error"], 90)),
+                    "continuum_blue_sideband": data["continuum_blue_sideband"],
+                    "continuum_red_sideband": data["continuum_red_sideband"],
+                    "continuum_slope_fraction_across_window": data["continuum_slope_fraction_across_window"],
+                    "continuum_normalized": data["continuum_normalized"],
                     "outer_flux_median_abs_v_ge_18": float(np.median(data["flux"][outer])) if np.any(outer) else "",
                     "outer_error_median_abs_v_ge_18": float(np.median(data["error"][outer])) if np.any(outer) else "",
                 })
@@ -624,7 +672,7 @@ def fit_cross_epoch_h2(cohort: str, products: dict[str, Any]) -> dict[str, Any]:
             ] if loo else None,
             "instrumental_scale_fixed": 1.0,
             "spectral_bic_excludes_prior_penalty": True,
-            "interpretation": "The H2 data pixels and literature intrinsic-width prior are from non-overlapping epoch groups. Fits hold the cohort-specific forward-propagated LSF scale at 1.0 and exclude the prior penalty from spectral BIC. Split spectra still inherit order scaling and final clipping from the full coadd; this is disjoint-exposure cross-validation, not a fully independent UVES_popler reduction.",
+            "interpretation": "Each epoch subset's raw redispersed flux is locally continuum-normalized from the blue/red sidebands before fitting. The H2 data pixels and literature intrinsic-width prior are from non-overlapping epoch groups. Fits hold the cohort-specific forward-propagated LSF scale at 1.0 and exclude the prior penalty from spectral BIC. Split spectra still inherit order scaling and final clipping from the full coadd; this is disjoint-exposure cross-validation, not a fully independent UVES_popler reduction.",
         }
     finally:
         h2.fine_kernel = old_fine_kernel
